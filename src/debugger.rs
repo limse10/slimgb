@@ -6,7 +6,7 @@ use sdl2::ttf::{Font, Sdl2TtfContext};
 use sdl2::video::Window;
 use std::time::Duration;
 
-use crate::cpu::Cpu;
+use crate::cpu::{Cpu, CpuState};
 
 pub enum DebuggerMode {
     Step,
@@ -46,7 +46,7 @@ impl<'a> Debugger<'a> {
         self.canvas.clear();
 
         let reg_text = format!(
-            "A:{:02X} F:{:02X}\nB:{:02X} C:{:02X}\nD:{:02X} E:{:02X}\nH:{:02X} L:{:02X}\nPC:{:04X} SP:{:04X}\nFlags: Z{} N{} H{} C{}",
+            "A:{:02X} F:{:02X}\nB:{:02X} C:{:02X}\nD:{:02X} E:{:02X}\nH:{:02X} L:{:02X}\nPC:{:04X} SP:{:04X}\nFlags: Z{} N{} H{} C{}\nIME {:?}\n{}",
             cpu.a,
             cpu.f,
             cpu.b,
@@ -60,7 +60,12 @@ impl<'a> Debugger<'a> {
             cpu.flag_z() as u8,
             cpu.flag_n() as u8,
             cpu.flag_h() as u8,
-            cpu.flag_c() as u8
+            cpu.flag_c() as u8,
+            cpu.ime,
+            match cpu.state {
+                CpuState::Running => "Running",
+                CpuState::Halted => "Halted",
+            }
         );
 
         let texture_creator = self.canvas.texture_creator();

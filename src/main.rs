@@ -77,18 +77,26 @@ fn main() -> Result<(), String> {
             } // quit
 
             if debugger.is_run_mode() {
-                cpu.step(&mut memory);
+                for _ in 0..1000 {
+                    cpu.step(&mut memory);
+                }
             } else if debugger.is_step_mode() {
                 if debugger.step_requested {
                     cpu.step(&mut memory);
                     debugger.step_requested = false;
-                    debugger.draw_cpu_state(&cpu);
-                    let pc_region = cpu.memory_around_pc(&mut memory, 16); // 16 bytes before/after PC
-
-                    debugger.draw_memory_region("PC Region", &pc_region, 420, 10);
-                    debugger.present();
                 }
             }
+
+            debugger.draw_cpu_state(&cpu);
+            let pc_region = cpu.memory_around_pc(&mut memory, 16); // 16 bytes before/after PC
+            debugger.draw_memory_region("PC Region", &pc_region, 420, 10);
+
+            let interrupt_region = cpu.interrupt_memory(&mut memory); // 16 bytes before/after PC
+            debugger.draw_memory_region("Interrupt Flags", &interrupt_region, 420, 160);
+
+            let interrupt_region = cpu.timer_memory(&mut memory); // 16 bytes before/after PC
+            debugger.draw_memory_region("Timer", &interrupt_region, 420, 240);
+            debugger.present();
         }
     } else {
         loop {

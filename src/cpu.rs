@@ -1,4 +1,10 @@
 use crate::bus::Bus;
+use crate::timer::Timer;
+
+pub enum CpuState {
+    Running,
+    Halted,
+}
 
 pub struct Cpu {
     pub a: u8,
@@ -12,6 +18,8 @@ pub struct Cpu {
     pub sp: u16,
     pub pc: u16,
     pub ime: bool,
+    pub state: CpuState,
+    pub timer: Timer,
 }
 
 const FLAG_Z: u8 = 0x80;
@@ -83,7 +91,7 @@ pub enum OpB {
 #[derive(Debug, Clone, Copy)]
 pub enum Instr {
     Nop { cycles: u8 },
-    Stop { imm: u8, cycles: u8 },
+    Stop { cycles: u8 },
     Halt { cycles: u8 },
     DI { cycles: u8 },
     EI { cycles: u8 },
@@ -151,6 +159,8 @@ impl Cpu {
             sp: 0,
             pc: 0,
             ime: false,
+            state: CpuState::Running,
+            timer: Timer::new(),
         };
         cpu.reset();
         cpu
@@ -167,13 +177,47 @@ impl Cpu {
         self.l = 0x4D;
         self.sp = 0xFFFE;
         self.pc = 0x0100;
+        self.ime = false;
+        self.state = CpuState::Running;
     }
 
     pub fn step(&mut self, bus: &mut impl Bus) -> u8 {
-        let instr = self.decode(bus);
-        // println!("{:?}", instr);
-        let cycles = self.execute(instr, bus);
+        let cycles = match self.state {
+            CpuState::Running => {
+                let interrupt_cycles = self.handle_interrupts(bus);
+                if interrupt_cycles > 0 {
+                    interrupt_cycles
+                } else {
+                    let instr = self.decode(bus);
+                    self.execute(instr, bus)
+                }
+            }
+
+            CpuState::Halted => {
+                if self.halt_should_wake(bus) {
+                    self.state = CpuState::Running;
+                    1
+                } else {
+                    let interrupt_cycles = self.handle_interrupts(bus);
+                    if interrupt_cycles > 0 {
+                        self.state = CpuState::Running;
+                        interrupt_cycles
+                    } else {
+                        1
+                    }
+                }
+            }
+        };
+
+        self.timer.step(cycles as u8, bus);
         cycles
+    }
+
+    fn halt_should_wake(&self, bus: &mut impl Bus) -> bool {
+        let ie = bus.read8(0xFFFF).unwrap();
+        let iflag = bus.read8(0xFF0F).unwrap();
+        let pending = ie & iflag;
+        !self.ime && pending != 0
     }
 
     fn fetch8(&mut self, bus: &mut impl Bus) -> u8 {
@@ -188,13 +232,29 @@ impl Cpu {
         (hi << 8) | lo
     }
 
+    fn read8(&mut self, bus: &mut impl Bus, addr: u16) -> Result<u8, String> {
+        match addr {
+            0xFF04..=0xFF07 => Ok(self.timer.read(addr)),
+            _ => bus.read8(addr),
+        }
+    }
+    fn write8(&mut self, bus: &mut impl Bus, addr: u16, value: u8) -> Result<(), String> {
+        match addr {
+            0xFF04..=0xFF07 => Ok(self.timer.write(addr, value)),
+            _ => bus.write8(addr, value),
+        }
+    }
+
     fn decode(&mut self, bus: &mut impl Bus) -> Instr {
         let opcode = self.fetch8(bus);
 
         match opcode {
             // Misc / Control
             0x00 => Instr::Nop { cycles: 4 },
-            0x10 => Instr::Stop { imm: self.fetch8(bus), cycles: 4 },
+            0x10 => {
+                let _ = self.fetch8(bus);
+                Instr::Stop { cycles: 4 }
+            }
             0x76 => Instr::Halt { cycles: 4 },
             0xF3 => Instr::DI { cycles: 4 },
             0xFB => Instr::EI { cycles: 4 },
@@ -405,7 +465,7 @@ impl Cpu {
                     0x68..=0x6F => Op8::Reg(Reg8::L),
                     0x70..=0x77 => Op8::AddrR(Reg16::HL),
                     0x78..=0x7F => Op8::Reg(Reg8::A),
-                    _ => panic!(),
+                    _ => unreachable!(),
                 };
                 let src = match opcode & 0x0F {
                     0x0 | 0x8 => Op8::Reg(Reg8::B),
@@ -416,7 +476,7 @@ impl Cpu {
                     0x5 | 0xD => Op8::Reg(Reg8::L),
                     0x6 | 0xE => Op8::AddrR(Reg16::HL),
                     0x7 | 0xF => Op8::Reg(Reg8::A),
-                    _ => panic!(),
+                    _ => unreachable!(),
                 };
                 Instr::LD8 { dst, src, cycles: 4 }
             }
@@ -493,12 +553,12 @@ impl Cpu {
                     0xD => Reg16::DE,
                     0xE => Reg16::HL,
                     0xF => Reg16::AF,
-                    _ => panic!(),
+                    _ => unreachable!(),
                 };
                 match opcode & 0x0F {
                     0x1 => Instr::Pop { reg, cycles: 12 },
                     0x5 => Instr::Push { reg, cycles: 16 },
-                    _ => panic!(),
+                    _ => unreachable!(),
                 }
             }
 
@@ -509,12 +569,12 @@ impl Cpu {
                     0x1 => OpA::Reg(Reg8::D),
                     0x2 => OpA::Reg(Reg8::H),
                     0x3 => OpA::AddrHL,
-                    _ => panic!(),
+                    _ => unreachable!(),
                 };
                 match opcode & 0x0F {
                     0x4 => Instr::Inc { dst, cycles: 4 },
                     0x5 => Instr::Dec { dst, cycles: 4 },
-                    _ => panic!(),
+                    _ => unreachable!(),
                 }
             }
             0x0C | 0x0D | 0x1C | 0x1D | 0x2C | 0x2D | 0x3C | 0x3D => {
@@ -523,12 +583,12 @@ impl Cpu {
                     0x1 => OpA::Reg(Reg8::E),
                     0x2 => OpA::Reg(Reg8::L),
                     0x3 => OpA::Reg(Reg8::A),
-                    _ => panic!(),
+                    _ => unreachable!(),
                 };
                 match opcode & 0x0F {
                     0xC => Instr::Inc { dst, cycles: 4 },
                     0xD => Instr::Dec { dst, cycles: 4 },
-                    _ => panic!(),
+                    _ => unreachable!(),
                 }
             }
             0x27 => Instr::Daa { cycles: 4 },
@@ -546,12 +606,12 @@ impl Cpu {
                     0x5 | 0xD => OpA::Reg(Reg8::L),
                     0x6 | 0xE => OpA::AddrHL,
                     0x7 | 0xF => OpA::Reg(Reg8::A),
-                    _ => panic!(),
+                    _ => unreachable!(),
                 };
                 let cycles = match src {
                     OpA::Reg(_) => 4,
                     OpA::AddrHL => 8,
-                    _ => panic!(),
+                    _ => unreachable!(),
                 };
                 match opcode {
                     0x80..=0x87 => Instr::Add { dst, src, cycles },
@@ -562,7 +622,7 @@ impl Cpu {
                     0xA8..=0xAF => Instr::Xor { dst, src, cycles },
                     0xB0..=0xB7 => Instr::OR { dst, src, cycles },
                     0xB8..=0xBF => Instr::CP { dst, src, cycles },
-                    _ => panic!(),
+                    _ => unreachable!(),
                 }
             }
             0xC6 | 0xD6 | 0xE6 | 0xF6 => {
@@ -573,7 +633,7 @@ impl Cpu {
                     0xD => Instr::Sub { dst, src, cycles: 8 },
                     0xE => Instr::And { dst, src, cycles: 8 },
                     0xF => Instr::OR { dst, src, cycles: 8 },
-                    _ => panic!(),
+                    _ => unreachable!(),
                 }
             }
             0xCE | 0xDE | 0xEE | 0xFE => {
@@ -584,7 +644,7 @@ impl Cpu {
                     0xD => Instr::Sbc { dst, src, cycles: 8 },
                     0xE => Instr::Xor { dst, src, cycles: 8 },
                     0xF => Instr::CP { dst, src, cycles: 8 },
-                    _ => panic!(),
+                    _ => unreachable!(),
                 }
             }
 
@@ -595,13 +655,13 @@ impl Cpu {
                     0x1 => Reg16::DE,
                     0x2 => Reg16::HL,
                     0x3 => Reg16::SP,
-                    _ => panic!(),
+                    _ => unreachable!(),
                 };
                 match opcode & 0x0F {
                     0x3 => Instr::Inc16 { dst: reg, cycles: 8 },
                     0x9 => Instr::Add16 { dst: Reg16::HL, src: reg, cycles: 8 },
                     0xB => Instr::Dec16 { dst: reg, cycles: 8 },
-                    _ => panic!(),
+                    _ => unreachable!(),
                 }
             }
             0xE8 => Instr::AddSP {
@@ -629,7 +689,7 @@ impl Cpu {
                     0x5 | 0xD => OpB::Reg(Reg8::L),
                     0x6 | 0xE => OpB::AddrHL,
                     0x7 | 0xF => OpB::Reg(Reg8::A),
-                    _ => panic!(),
+                    _ => unreachable!(),
                 };
                 let cycles = match dst {
                     OpB::Reg(_) => 8,
@@ -637,7 +697,7 @@ impl Cpu {
                         0x0..=0x3 => 16,
                         0x4..=0x7 => 12,
                         0x8..=0xF => 16,
-                        _ => panic!(),
+                        _ => unreachable!(),
                     },
                 };
 
@@ -849,13 +909,10 @@ impl Cpu {
     fn execute(&mut self, instr: Instr, bus: &mut impl Bus) -> u8 {
         match instr {
             Instr::Nop { cycles } => cycles,
-            Instr::Stop { imm, cycles } => {
-                println!("STOP {:x}", imm);
-                cycles
-            }
+            Instr::Stop { cycles } => cycles,
             Instr::Halt { cycles } => {
-                println!("HALT {:x}", cycles);
-                todo!();
+                self.state = CpuState::Halted;
+                cycles
             }
             Instr::DI { cycles } => {
                 self.ime = false;
@@ -940,58 +997,58 @@ impl Cpu {
                     Op8::Imm(x) => x,
                     Op8::AddrR(reg16) => {
                         let addr = self.get_reg16(reg16);
-                        bus.read8(addr).unwrap()
+                        self.read8(bus, addr).unwrap()
                     }
-                    Op8::AddrImm(addr) => bus.read8(addr).unwrap(),
+                    Op8::AddrImm(addr) => self.read8(bus, addr).unwrap(),
                     Op8::AddrHLInc => {
                         let addr = self.hl();
-                        let val = bus.read8(addr).unwrap();
+                        let val = self.read8(bus, addr).unwrap();
                         self.set_hl(addr.wrapping_add(1));
                         val
                     }
                     Op8::AddrHLDec => {
                         let addr = self.hl();
-                        let val = bus.read8(addr).unwrap();
+                        let val = self.read8(bus, addr).unwrap();
                         self.set_hl(addr.wrapping_sub(1));
                         val
                     }
                     Op8::HighAddrR(reg8) => {
                         let addr = self.get_reg8(reg8) as u16 + 0xFF00;
-                        bus.read8(addr).unwrap()
+                        self.read8(bus, addr).unwrap()
                     }
                     Op8::HighAddrImm(x) => {
                         let addr = x as u16 + 0xFF00;
-                        bus.read8(addr).unwrap()
+                        self.read8(bus, addr).unwrap()
                     }
                 };
                 match dst {
                     Op8::Reg(reg8) => self.set_reg8(reg8, value),
                     Op8::AddrR(reg16) => {
                         let addr = self.get_reg16(reg16);
-                        bus.write8(addr, value).unwrap();
+                        self.write8(bus, addr, value).unwrap();
                     }
                     Op8::AddrImm(addr) => {
-                        bus.write8(addr, value).unwrap();
+                        self.write8(bus, addr, value).unwrap();
                     }
                     Op8::AddrHLInc => {
                         let addr = self.hl();
-                        bus.write8(addr, value).unwrap();
+                        self.write8(bus, addr, value).unwrap();
                         self.set_hl(addr.wrapping_add(1));
                     }
                     Op8::AddrHLDec => {
                         let addr = self.hl();
-                        bus.write8(addr, value).unwrap();
+                        self.write8(bus, addr, value).unwrap();
                         self.set_hl(addr.wrapping_sub(1));
                     }
                     Op8::HighAddrR(reg8) => {
                         let addr = self.get_reg8(reg8) as u16 + 0xFF00;
-                        bus.write8(addr, value).unwrap();
+                        self.write8(bus, addr, value).unwrap();
                     }
                     Op8::HighAddrImm(x) => {
                         let addr = x as u16 + 0xFF00;
-                        bus.write8(addr, value).unwrap();
+                        self.write8(bus, addr, value).unwrap();
                     }
-                    _ => panic!(),
+                    _ => unreachable!(),
                 };
                 cycles
             }
@@ -1011,15 +1068,15 @@ impl Cpu {
                         self.set_flag_c((low_sp as u16 + low_e as u16) > 0xFF);
                         result
                     }
-                    _ => panic!(),
+                    _ => unreachable!(),
                 };
                 match dst {
                     Op16::Reg(reg16) => self.set_reg16(reg16, value),
                     Op16::Addr(addr) => {
-                        bus.write8(addr, (value & 0xFF) as u8).unwrap();
-                        bus.write8(addr + 1, (value >> 8) as u8).unwrap();
+                        self.write8(bus, addr, (value & 0xFF) as u8).unwrap();
+                        self.write8(bus, addr + 1, (value >> 8) as u8).unwrap();
                     }
-                    _ => panic!(),
+                    _ => unreachable!(),
                 };
                 cycles
             }
@@ -1031,7 +1088,6 @@ impl Cpu {
             Instr::Pop { reg, cycles } => {
                 let val = self.pop16(bus);
                 self.set_reg16(reg, val);
-                // ensure only upper bits of F are valid
                 match reg {
                     Reg16::AF => self.f = self.f & 0xF0,
                     _ => {}
@@ -1047,12 +1103,12 @@ impl Cpu {
                         (val, res)
                     }
                     OpA::AddrHL => {
-                        let val = bus.read8(self.hl()).unwrap();
+                        let val = self.read8(bus, self.hl()).unwrap();
                         let res = val.wrapping_add(1);
-                        bus.write8(self.hl(), res).unwrap();
+                        self.write8(bus, self.hl(), res).unwrap();
                         (val, res)
                     }
-                    _ => panic!(),
+                    _ => unreachable!(),
                 };
                 self.set_flag_z(result == 0);
                 self.set_flag_n(false);
@@ -1068,12 +1124,12 @@ impl Cpu {
                         (val, res)
                     }
                     OpA::AddrHL => {
-                        let val = bus.read8(self.hl()).unwrap();
+                        let val = self.read8(bus, self.hl()).unwrap();
                         let res = val.wrapping_sub(1);
-                        bus.write8(self.hl(), res).unwrap();
+                        self.write8(bus, self.hl(), res).unwrap();
                         (val, res)
                     }
-                    _ => panic!(),
+                    _ => unreachable!(),
                 };
                 self.set_flag_z(result == 0);
                 self.set_flag_n(true);
@@ -1128,7 +1184,7 @@ impl Cpu {
                 let val1 = self.get_reg8(dst);
                 let val2 = match src {
                     OpA::Reg(reg8) => self.get_reg8(reg8),
-                    OpA::AddrHL => bus.read8(self.hl()).unwrap(),
+                    OpA::AddrHL => self.read8(bus, self.hl()).unwrap(),
                     OpA::Imm(x) => x,
                 };
                 let (result, carry) = val1.overflowing_add(val2);
@@ -1144,7 +1200,7 @@ impl Cpu {
                 let val1 = self.get_reg8(dst);
                 let val2 = match src {
                     OpA::Reg(reg8) => self.get_reg8(reg8),
-                    OpA::AddrHL => bus.read8(self.hl()).unwrap(),
+                    OpA::AddrHL => self.read8(bus, self.hl()).unwrap(),
                     OpA::Imm(x) => x,
                 };
                 let c = self.flag_c() as u8;
@@ -1162,7 +1218,7 @@ impl Cpu {
                 let val1 = self.get_reg8(dst);
                 let val2 = match src {
                     OpA::Reg(reg8) => self.get_reg8(reg8),
-                    OpA::AddrHL => bus.read8(self.hl()).unwrap(),
+                    OpA::AddrHL => self.read8(bus, self.hl()).unwrap(),
                     OpA::Imm(x) => x,
                 };
                 let (result, borrow) = val1.overflowing_sub(val2);
@@ -1178,7 +1234,7 @@ impl Cpu {
                 let val1 = self.get_reg8(dst);
                 let val2 = match src {
                     OpA::Reg(reg8) => self.get_reg8(reg8),
-                    OpA::AddrHL => bus.read8(self.hl()).unwrap(),
+                    OpA::AddrHL => self.read8(bus, self.hl()).unwrap(),
                     OpA::Imm(x) => x,
                 };
                 let c = self.flag_c() as u8;
@@ -1196,7 +1252,7 @@ impl Cpu {
                 let val1 = self.get_reg8(dst);
                 let val2 = match src {
                     OpA::Reg(reg8) => self.get_reg8(reg8),
-                    OpA::AddrHL => bus.read8(self.hl()).unwrap(),
+                    OpA::AddrHL => self.read8(bus, self.hl()).unwrap(),
                     OpA::Imm(x) => x,
                 };
                 let result = val1 & val2;
@@ -1211,7 +1267,7 @@ impl Cpu {
                 let val1 = self.get_reg8(dst);
                 let val2 = match src {
                     OpA::Reg(reg8) => self.get_reg8(reg8),
-                    OpA::AddrHL => bus.read8(self.hl()).unwrap(),
+                    OpA::AddrHL => self.read8(bus, self.hl()).unwrap(),
                     OpA::Imm(x) => x,
                 };
                 let result = val1 ^ val2;
@@ -1226,7 +1282,7 @@ impl Cpu {
                 let val1 = self.get_reg8(dst);
                 let val2 = match src {
                     OpA::Reg(reg8) => self.get_reg8(reg8),
-                    OpA::AddrHL => bus.read8(self.hl()).unwrap(),
+                    OpA::AddrHL => self.read8(bus, self.hl()).unwrap(),
                     OpA::Imm(x) => x,
                 };
                 let result = val1 | val2;
@@ -1241,7 +1297,7 @@ impl Cpu {
                 let val1 = self.get_reg8(dst);
                 let val2 = match src {
                     OpA::Reg(reg8) => self.get_reg8(reg8),
-                    OpA::AddrHL => bus.read8(self.hl()).unwrap(),
+                    OpA::AddrHL => self.read8(bus, self.hl()).unwrap(),
                     OpA::Imm(x) => x,
                 };
                 let (_, borrow) = val1.overflowing_sub(val2);
@@ -1339,7 +1395,7 @@ impl Cpu {
             | Instr::Srl { dst, cycles } => {
                 let value = match dst {
                     OpB::Reg(reg8) => self.get_reg8(reg8),
-                    OpB::AddrHL => bus.read8(self.hl()).unwrap(),
+                    OpB::AddrHL => self.read8(bus, self.hl()).unwrap(),
                 };
                 let (result, carry) = match instr {
                     Instr::Rlc { dst: _, cycles: _ } => self.rlc(value),
@@ -1349,11 +1405,11 @@ impl Cpu {
                     Instr::Sla { dst: _, cycles: _ } => self.sla(value),
                     Instr::Sra { dst: _, cycles: _ } => self.sra(value),
                     Instr::Srl { dst: _, cycles: _ } => self.srl(value),
-                    _ => panic!(),
+                    _ => unreachable!(),
                 };
                 match dst {
                     OpB::Reg(reg8) => self.set_reg8(reg8, result),
-                    OpB::AddrHL => bus.write8(self.hl(), result).unwrap(),
+                    OpB::AddrHL => self.write8(bus, self.hl(), result).unwrap(),
                 };
 
                 self.set_flag_z(result == 0);
@@ -1365,12 +1421,12 @@ impl Cpu {
             Instr::Swap { dst, cycles } => {
                 let value = match dst {
                     OpB::Reg(reg8) => self.get_reg8(reg8),
-                    OpB::AddrHL => bus.read8(self.hl()).unwrap(),
+                    OpB::AddrHL => self.read8(bus, self.hl()).unwrap(),
                 };
                 let result = (value << 4) | (value >> 4);
                 match dst {
                     OpB::Reg(reg8) => self.set_reg8(reg8, result),
-                    OpB::AddrHL => bus.write8(self.hl(), result).unwrap(),
+                    OpB::AddrHL => self.write8(bus, self.hl(), result).unwrap(),
                 };
 
                 self.set_flag_z(result == 0);
@@ -1382,7 +1438,7 @@ impl Cpu {
             Instr::Bit { bit, dst, cycles } => {
                 let value = match dst {
                     OpB::Reg(reg8) => self.get_reg8(reg8),
-                    OpB::AddrHL => bus.read8(self.hl()).unwrap(),
+                    OpB::AddrHL => self.read8(bus, self.hl()).unwrap(),
                 };
                 let bit_set = (value & (1 << bit)) != 0;
                 self.set_flag_z(!bit_set);
@@ -1394,41 +1450,106 @@ impl Cpu {
             Instr::Res { bit, dst, cycles } => {
                 let value = match dst {
                     OpB::Reg(reg8) => self.get_reg8(reg8),
-                    OpB::AddrHL => bus.read8(self.hl()).unwrap(),
+                    OpB::AddrHL => self.read8(bus, self.hl()).unwrap(),
                 };
                 let result = value & !(1 << bit);
                 match dst {
                     OpB::Reg(reg8) => self.set_reg8(reg8, result),
-                    OpB::AddrHL => bus.write8(self.hl(), result).unwrap(),
+                    OpB::AddrHL => self.write8(bus, self.hl(), result).unwrap(),
                 };
                 cycles
             }
             Instr::Set { bit, dst, cycles } => {
                 let value = match dst {
                     OpB::Reg(reg8) => self.get_reg8(reg8),
-                    OpB::AddrHL => bus.read8(self.hl()).unwrap(),
+                    OpB::AddrHL => self.read8(bus, self.hl()).unwrap(),
                 };
                 let result = value | (1 << bit);
                 match dst {
                     OpB::Reg(reg8) => self.set_reg8(reg8, result),
-                    OpB::AddrHL => bus.write8(self.hl(), result).unwrap(),
+                    OpB::AddrHL => self.write8(bus, self.hl(), result).unwrap(),
                 };
                 cycles
             }
         }
     }
 
-    /// Get a memory slice around the PC (n bytes before and after)
-    pub fn memory_around_pc(&self, bus: &mut impl Bus, radius: usize) -> Vec<(u16, u8)> {
+    pub fn memory_around_pc(&mut self, bus: &mut impl Bus, radius: usize) -> Vec<(u16, u8)> {
         let mut result = Vec::new();
         let start = self.pc.saturating_sub(radius as u16);
         let end = self.pc.saturating_add(radius as u16);
 
         for addr in start..=end {
-            if let Ok(value) = bus.read8(addr) {
+            if let Ok(value) = self.read8(bus, addr) {
                 result.push((addr, value));
             }
         }
         result
+    }
+
+    pub fn interrupt_memory(&mut self, bus: &mut impl Bus) -> Vec<(u16, u8)> {
+        let mut result = Vec::new();
+        for addr in 0xFF08..=0xFF0F {
+            if let Ok(value) = self.read8(bus, addr) {
+                result.push((addr, value));
+            }
+        }
+        for addr in 0xFFF8..=0xFFFF {
+            if let Ok(value) = self.read8(bus, addr) {
+                result.push((addr, value));
+            }
+        }
+        result
+    }
+
+    pub fn timer_memory(&mut self, bus: &mut impl Bus) -> Vec<(u16, u8)> {
+        let mut result = Vec::new();
+        for addr in 0xFF04..=0xFF07 {
+            if let Ok(value) = self.read8(bus, addr) {
+                result.push((addr, value));
+            }
+        }
+        result
+    }
+
+    fn handle_interrupts(&mut self, bus: &mut impl Bus) -> u8 {
+        if !self.ime {
+            return 0;
+        }
+
+        let ie = self.read8(bus, 0xFFFF).unwrap_or(0);
+        let iflag = self.read8(bus, 0xFF0F).unwrap_or(0);
+        let pending = ie & iflag;
+
+        if pending == 0 {
+            return 0;
+        }
+
+        let (serviced_bit, interrupt_vector) = if pending & 0x01 != 0 {
+            (0x01, 0x40) // VBlank
+        } else if pending & 0x02 != 0 {
+            (0x02, 0x48) // LCD STAT
+        } else if pending & 0x04 != 0 {
+            (0x04, 0x50) // Timer
+        } else if pending & 0x08 != 0 {
+            (0x08, 0x58) // Serial
+        } else if pending & 0x10 != 0 {
+            (0x10, 0x60) // Joypad
+        } else {
+            return 0;
+        };
+
+        self.write8(bus, 0xFF0F, iflag & !serviced_bit).unwrap();
+
+        let pc = self.pc;
+        self.sp = self.sp.wrapping_sub(1);
+        self.write8(bus, self.sp, (pc >> 8) as u8).unwrap();
+        self.sp = self.sp.wrapping_sub(1);
+        self.write8(bus, self.sp, (pc & 0xFF) as u8).unwrap();
+
+        self.pc = interrupt_vector;
+        self.ime = false;
+
+        20
     }
 }
