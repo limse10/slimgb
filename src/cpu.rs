@@ -409,7 +409,7 @@ impl Cpu {
             0x36 => Instr::LD8 {
                 dst: Op8::AddrR(Reg16::HL),
                 src: Op8::Imm(self.fetch8(bus)),
-                cycles: 8,
+                cycles: 12,
             },
             0x0A => Instr::LD8 {
                 dst: Op8::Reg(Reg8::A),
@@ -478,7 +478,17 @@ impl Cpu {
                     0x7 | 0xF => Op8::Reg(Reg8::A),
                     _ => unreachable!(),
                 };
-                Instr::LD8 { dst, src, cycles: 4 }
+                let mut cycles = 4u8;
+                match dst {
+                    Op8::AddrR(Reg16::HL) => cycles = 8,
+                    _ => {}
+                };
+                match src {
+                    Op8::AddrR(Reg16::HL) => cycles = 8,
+                    _ => {}
+                };
+
+                Instr::LD8 { dst, src, cycles }
             }
             0xE0 => Instr::LD8 {
                 dst: Op8::HighAddrImm(self.fetch8(bus)),
@@ -571,9 +581,14 @@ impl Cpu {
                     0x3 => OpA::AddrHL,
                     _ => unreachable!(),
                 };
+                let cycles = match dst {
+                    OpA::Reg(_) => 4,
+                    OpA::AddrHL => 12,
+                    _ => unreachable!(),
+                };
                 match opcode & 0x0F {
-                    0x4 => Instr::Inc { dst, cycles: 4 },
-                    0x5 => Instr::Dec { dst, cycles: 4 },
+                    0x4 => Instr::Inc { dst, cycles },
+                    0x5 => Instr::Dec { dst, cycles },
                     _ => unreachable!(),
                 }
             }

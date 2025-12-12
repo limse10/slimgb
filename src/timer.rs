@@ -13,31 +13,41 @@ impl Timer {
     }
 
     pub fn step(&mut self, cycles: u8, bus: &mut impl Bus) {
-        self.div = self.div.wrapping_add(cycles as u16);
-        bus.write8(0xFF04, (self.div >> 8) as u8).unwrap();
+        for _ in 0..cycles {
+            let prev_bit = self.timer_bit();
+            self.div = self.div.wrapping_add(1);
+            bus.write8(0xFF04, (self.div >> 8) as u8).ok();
 
-        if self.tac & 0b100 == 0 {
-            return;
-        }
+            let new_bit = self.timer_bit();
+            if self.enabled() && prev_bit == 1 && new_bit == 0 {
+                let (new_tima, overflow) = self.tima.overflowing_add(1);
 
-        let freq = match self.tac & 0b11 {
-            0 => 1024,
-            1 => 16,
-            2 => 64,
-            3 => 256,
-            _ => unreachable!(),
-        };
+                if overflow {
+                    self.tima = self.tma;
+                    let iflag = bus.read8(0xFF0F).unwrap();
+                    bus.write8(0xFF0F, iflag | 0x04).unwrap();
+                } else {
+                    self.tima = new_tima;
+                }
 
-        if ((self.div & (freq - 1)) + cycles as u16) >= freq {
-            self.tima = self.tima.wrapping_add(1);
-            if self.tima == 0 {
-                self.tima = self.tma;
-                let iflag = bus.read8(0xFF0F).unwrap_or(0);
-                bus.write8(0xFF0F, iflag | 0b100).unwrap();
+                bus.write8(0xFF05, self.tima).ok();
             }
         }
     }
 
+    fn timer_bit(&self) -> u16 {
+        match self.tac & 0b11 {
+            0 => (self.div >> 9) & 1, // 4096 Hz → bit 9
+            1 => (self.div >> 3) & 1, // 262144 Hz → bit 3
+            2 => (self.div >> 5) & 1, // 65536 Hz → bit 5
+            3 => (self.div >> 7) & 1, // 16384 Hz → bit 7
+            _ => unreachable!(),
+        }
+    }
+
+    fn enabled(&self) -> bool {
+        (self.tac & 0b100) != 0
+    }
     pub fn read(&self, addr: u16) -> u8 {
         match addr {
             0xFF04 => (self.div >> 8) as u8,
