@@ -1502,24 +1502,15 @@ impl Cpu {
         result
     }
 
-    pub fn interrupt_memory(&mut self, bus: &mut impl Bus) -> Vec<(u16, u8)> {
+    pub fn memory_range(&mut self, bus: &mut impl Bus, start: u16, length: usize) -> Vec<(u16, u8)> {
         let mut result = Vec::new();
-        for addr in 0xFF08..=0xFF0F {
-            if let Ok(value) = self.read8(bus, addr) {
-                result.push((addr, value));
-            }
-        }
-        for addr in 0xFFF8..=0xFFFF {
-            if let Ok(value) = self.read8(bus, addr) {
-                result.push((addr, value));
-            }
-        }
-        result
-    }
+        let end = start.saturating_add(length as u16);
 
-    pub fn timer_memory(&mut self, bus: &mut impl Bus) -> Vec<(u16, u8)> {
-        let mut result = Vec::new();
-        for addr in 0xFF04..=0xFF07 {
+        if start == end {
+            result.push((start, self.read8(bus, start).unwrap()));
+            return result;
+        };
+        for addr in start..end {
             if let Ok(value) = self.read8(bus, addr) {
                 result.push((addr, value));
             }

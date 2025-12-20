@@ -16,7 +16,6 @@ pub enum DebuggerMode {
 pub struct Debugger<'a> {
     pub canvas: Canvas<Window>,
     pub font: Font<'a, 'a>,
-    pub event_pump: sdl2::EventPump,
     pub mode: DebuggerMode,
     pub step_requested: bool,
 }
@@ -25,16 +24,14 @@ impl<'a> Debugger<'a> {
     pub fn new(sdl_context: &sdl2::Sdl, ttf_context: &'a Sdl2TtfContext) -> Result<Debugger<'a>, String> {
         let video_subsystem = sdl_context.video()?;
 
-        let window = video_subsystem.window("RGB Debugger", 800, 600).position_centered().borderless().build().unwrap();
+        let window = video_subsystem.window("RGB Debugger", 800, 600).position_centered().build().unwrap();
 
         let canvas = window.into_canvas().build().unwrap();
-        let event_pump = sdl_context.event_pump()?;
         let font = ttf_context.load_font("fonts/monospace.ttf", 16)?;
 
         Ok(Debugger {
             canvas,
             font,
-            event_pump,
             mode: DebuggerMode::Step,
             step_requested: false,
         })
@@ -84,8 +81,8 @@ impl<'a> Debugger<'a> {
     }
 
     /// Returns true if the user wants to quit
-    pub fn handle_events(&mut self) -> bool {
-        for event in self.event_pump.poll_iter() {
+    pub fn handle_events(&mut self, event_pump: &mut sdl2::EventPump) -> bool {
+        for event in event_pump.poll_iter() {
             match event {
                 sdl2::event::Event::Quit { .. } => return true,
                 sdl2::event::Event::KeyDown { keycode: Some(k), .. } => match k {
