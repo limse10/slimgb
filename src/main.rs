@@ -3,7 +3,7 @@ mod cartridge;
 mod cpu;
 mod debugger;
 mod display;
-mod input;
+mod joypad;
 mod memory;
 mod ppu;
 mod timer;
@@ -14,9 +14,12 @@ use std::process::{Command, Stdio};
 use cartridge::Cartridge;
 use clap::Parser;
 use cpu::Cpu;
-use debugger::Debugger;
+use debugger::{Debugger, DebuggerMode};
 use display::Display;
 use memory::Memory;
+use sdl2::keyboard::Keycode;
+
+use crate::joypad::Button;
 
 #[derive(Parser, Debug)]
 #[command(author, version, about)]
@@ -26,6 +29,9 @@ struct Args {
     #[arg(short, long)]
     pub debug: bool,
 }
+
+const CYCLES_PER_FRAME: u32 = 70224;
+const MAX_FRAMESKIP: u32 = 2;
 
 fn main() -> Result<(), String> {
     let args = Args::parse();
@@ -72,53 +78,148 @@ fn main() -> Result<(), String> {
     let ttf_context = sdl2::ttf::init().map_err(|e| e.to_string())?;
     let mut event_pump = sdl_context.event_pump().unwrap();
 
-    let mut display = Display::new(&sdl_context, &ttf_context)?;
+    let mut cycle_accum: u32 = 0;
+    let mut last = std::time::Instant::now();
 
-    if args.debug {
-        let mut debugger = Debugger::new(&sdl_context, &ttf_context)?;
-        loop {
-            if debugger.handle_events(&mut event_pump) {
-                break;
-            } // quit
+    let mut debugger = Debugger::new(&sdl_context, &ttf_context)?;
+    let mut display = Display::new(&sdl_context)?;
+    let mut speed_multiplier = 1.0;
 
-            if debugger.is_run_mode() {
-                for _ in 0..1000 {
+    loop {
+        if handle_events(&mut event_pump, &mut memory, &mut debugger, &mut cpu, &mut speed_multiplier) {
+            break;
+        };
+
+        let now = std::time::Instant::now();
+        let dt = now.duration_since(last);
+        last = now;
+
+        cycle_accum += (dt.as_secs_f64() * 4_194_304.0 * speed_multiplier) as u32;
+
+        let max_cycles = CYCLES_PER_FRAME * MAX_FRAMESKIP;
+        if cycle_accum > max_cycles {
+            cycle_accum = max_cycles;
+        }
+
+        while cycle_accum >= CYCLES_PER_FRAME {
+            let mut ran = 0;
+            while ran < CYCLES_PER_FRAME {
+                if args.debug {
+                    if debugger.is_run_mode() {
+                        let cycles = cpu.step(&mut memory);
+                        memory.step(cycles);
+                        ran += cycles as u32;
+                    } else if debugger.is_step_mode() {
+                        if debugger.step_requested {
+                            let cycles = cpu.step(&mut memory);
+                            memory.step(cycles);
+                            debugger.step_requested = false;
+                            ran += cycles as u32;
+                        } else {
+                            break;
+                        }
+                    }
+                } else {
                     let cycles = cpu.step(&mut memory);
                     memory.step(cycles);
-                }
-            } else if debugger.is_step_mode() {
-                if debugger.step_requested {
-                    let cycles = cpu.step(&mut memory);
-                    memory.step(cycles);
-                    debugger.step_requested = false;
+                    ran += cycles as u32;
                 }
             }
+            cycle_accum -= CYCLES_PER_FRAME;
+        }
 
+        if args.debug {
+            debugger.canvas.clear();
             debugger.draw_cpu_state(&cpu);
+            debugger.draw_ppu_state(&memory.ppu, memory.oam_dma_cycles_left);
             let pc_region = cpu.memory_around_pc(&mut memory, 16);
             debugger.draw_memory_region("PC Region", &pc_region, 420, 10);
 
-            debugger.draw_memory_region("Interrupt Flags", &cpu.memory_range(&mut memory, 0xFF08, 1), 420, 160);
-            debugger.draw_memory_region("Interrupt Enable", &cpu.memory_range(&mut memory, 0xFFFF, 1), 420, 200);
+            debugger.draw_memory_region("Interrupt Flags", &memory.range(0xFF08, 1), 10, 170);
+            debugger.draw_memory_region("Interrupt Enable", &memory.range(0xFFFF, 1), 10, 210);
 
-            debugger.draw_memory_region("Timer", &cpu.memory_range(&mut memory, 0xFF04, 4), 420, 240);
+            debugger.draw_memory_region("Timer", &memory.range(0xFF04, 4), 420, 140);
+            debugger.draw_memory_region("Joypad", &memory.range(0xFF00, 4), 420, 190);
+
+            debugger.draw_memory_region("Ivec", &memory.range(0x01f2, 0xA0), 420, 280);
+            // debugger.draw_memory_region("VRAM", &memory.range(0x9c00, 0x20), 420, 380);
 
             debugger.present();
+        }
 
-            display.draw();
-            display.present();
-        }
-    } else {
-        loop {
-            if display.handle_events(&mut event_pump) {
-                break;
-            }
-            let cycles = cpu.step(&mut memory);
-            memory.step(cycles);
-            display.draw();
-            display.present();
-        }
+        display.draw(&memory.ppu.frame_buf);
     }
 
     Ok(())
+}
+
+pub fn handle_events(event_pump: &mut sdl2::EventPump, bus: &mut Memory, debugger: &mut Debugger, cpu: &mut Cpu, speed_multiplier: &mut f64) -> bool {
+    for event in event_pump.poll_iter() {
+        match event {
+            sdl2::event::Event::Quit { .. } => return true,
+            sdl2::event::Event::KeyDown { keycode: Some(k), repeat: false, .. } => {
+                if let Some(btn) = map_key(k) {
+                    bus.joypad.set_button(btn, true);
+                } else {
+                    match k {
+                        Keycode::Escape => return true,
+                        Keycode::Space => {
+                            debugger.mode = DebuggerMode::Step;
+                            debugger.step_requested = true; // request a single step
+                        }
+                        Keycode::C => {
+                            for _ in 0..32 {
+                                let cycles = cpu.step(bus);
+                                bus.step(cycles);
+                            }
+                        }
+                        Keycode::R => {
+                            debugger.mode = DebuggerMode::Run;
+                        }
+                        Keycode::P => {
+                            debugger.mode = DebuggerMode::Step; // optional pause key
+                        }
+                        Keycode::F => {
+                            if *speed_multiplier == 1.0 {
+                                *speed_multiplier = 16.0;
+                            } else if *speed_multiplier == 16.0 {
+                                *speed_multiplier = 1.0;
+                            }
+                        }
+                        _ => {}
+                    };
+                }
+            }
+            sdl2::event::Event::KeyDown { keycode: Some(k), repeat: true, .. } => {
+                match k {
+                    Keycode::Space => {
+                        debugger.mode = DebuggerMode::Step;
+                        debugger.step_requested = true; // request a single step
+                    }
+                    _ => {}
+                };
+            }
+            sdl2::event::Event::KeyUp { keycode: Some(k), repeat: false, .. } => {
+                if let Some(btn) = map_key(k) {
+                    bus.joypad.set_button(btn, false);
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+fn map_key(key: Keycode) -> Option<Button> {
+    match key {
+        Keycode::Z | Keycode::A | Keycode::Space => Some(Button::A),
+        Keycode::X | Keycode::B => Some(Button::B),
+        Keycode::Backspace => Some(Button::Select),
+        Keycode::Return => Some(Button::Start),
+        Keycode::Up | Keycode::I => Some(Button::Up),
+        Keycode::Down | Keycode::K => Some(Button::Down),
+        Keycode::Left | Keycode::J => Some(Button::Left),
+        Keycode::Right | Keycode::L => Some(Button::Right),
+        _ => None,
+    }
 }

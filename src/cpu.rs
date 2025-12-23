@@ -1,4 +1,5 @@
 use crate::bus::Bus;
+use crate::memory::Memory;
 use crate::timer::Timer;
 
 pub enum CpuState {
@@ -1489,29 +1490,13 @@ impl Cpu {
         }
     }
 
-    pub fn memory_around_pc(&mut self, bus: &mut impl Bus, radius: usize) -> Vec<(u16, u8)> {
+    pub fn memory_around_pc(&mut self, bus: &mut Memory, radius: usize) -> Vec<(u16, u8)> {
         let mut result = Vec::new();
         let start = self.pc.saturating_sub(radius as u16);
         let end = self.pc.saturating_add(radius as u16);
 
         for addr in start..=end {
-            if let Ok(value) = self.read8(bus, addr) {
-                result.push((addr, value));
-            }
-        }
-        result
-    }
-
-    pub fn memory_range(&mut self, bus: &mut impl Bus, start: u16, length: usize) -> Vec<(u16, u8)> {
-        let mut result = Vec::new();
-        let end = start.saturating_add(length as u16);
-
-        if start == end {
-            result.push((start, self.read8(bus, start).unwrap()));
-            return result;
-        };
-        for addr in start..end {
-            if let Ok(value) = self.read8(bus, addr) {
+            if let Ok(value) = bus.read8_unrestricted(addr) {
                 result.push((addr, value));
             }
         }

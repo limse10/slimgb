@@ -4,9 +4,9 @@ use sdl2::rect::Rect;
 use sdl2::render::Canvas;
 use sdl2::ttf::{Font, Sdl2TtfContext};
 use sdl2::video::Window;
-use std::time::Duration;
 
 use crate::cpu::{Cpu, CpuState};
+use crate::ppu::{Ppu, PpuMode};
 
 pub enum DebuggerMode {
     Step,
@@ -32,7 +32,7 @@ impl<'a> Debugger<'a> {
         Ok(Debugger {
             canvas,
             font,
-            mode: DebuggerMode::Step,
+            mode: DebuggerMode::Run,
             step_requested: false,
         })
     }
@@ -40,7 +40,6 @@ impl<'a> Debugger<'a> {
     /// Draw CPU registers and flags
     pub fn draw_cpu_state(&mut self, cpu: &Cpu) {
         self.canvas.set_draw_color(Color::RGB(0, 0, 0));
-        self.canvas.clear();
 
         let reg_text = format!(
             "A:{:02X} F:{:02X}\nB:{:02X} C:{:02X}\nD:{:02X} E:{:02X}\nH:{:02X} L:{:02X}\nPC:{:04X} SP:{:04X}\nFlags: Z{} N{} H{} C{}\nIME {:?}\n{}",
@@ -80,7 +79,47 @@ impl<'a> Debugger<'a> {
         }
     }
 
-    /// Returns true if the user wants to quit
+    /// Draw PPU registers and flags
+    pub fn draw_ppu_state(&mut self, ppu: &Ppu, oam_cycles_left: u16) {
+        self.canvas.set_draw_color(Color::RGB(0, 0, 0));
+
+        let reg_text = format!(
+            "LCDC:{:02X}\nSTAT:{:02X}\nSCY:{:02X} SCX:{:02X}\nLY:{:02X} LYC:{:02X}\nWY:{:02X} WX:{:02X}\nBGP:{:02X}\nOBP0:{:02X} OBP1:{:02X}\nOAM_DMA:{}\n{}",
+            ppu.lcdc,
+            ppu.stat,
+            ppu.scy,
+            ppu.scx,
+            ppu.ly,
+            ppu.lyc,
+            ppu.wy,
+            ppu.wx,
+            ppu.bgp,
+            ppu.obp0,
+            ppu.obp1,
+            oam_cycles_left,
+            match ppu.mode {
+                PpuMode::HBlank => "HBlank",
+                PpuMode::VBlank => "VBlank",
+                PpuMode::OamScan => "OAM Scan",
+                PpuMode::DrawingPixels => "Draw",
+            },
+        );
+
+        let texture_creator = self.canvas.texture_creator();
+        let mut y_offset = 280;
+
+        for line in reg_text.lines() {
+            let surface = self.font.render(line).blended(Color::RGB(255, 255, 255)).unwrap();
+            let texture = texture_creator.create_texture_from_surface(&surface).unwrap();
+
+            let width = surface.width();
+            let height = surface.height();
+            self.canvas.copy(&texture, None, Some(Rect::new(10, y_offset, width, height))).unwrap();
+
+            y_offset += height as i32;
+        }
+    }
+
     pub fn handle_events(&mut self, event_pump: &mut sdl2::EventPump) -> bool {
         for event in event_pump.poll_iter() {
             match event {
@@ -116,7 +155,6 @@ impl<'a> Debugger<'a> {
     /// Present canvas and sleep a bit
     pub fn present(&mut self) {
         self.canvas.present();
-        std::thread::sleep(Duration::from_millis(16)); // ~60 FPS
     }
 
     pub fn draw_memory_region(&mut self, label: &str, mem: &[(u16, u8)], start_x: i32, start_y: i32) {
