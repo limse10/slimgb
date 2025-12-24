@@ -1,5 +1,3 @@
-use crate::bus::Bus;
-
 const LCDC_REG: u16 = 0xFF40;
 const STAT_REG: u16 = 0xFF41;
 const SCY_REG: u16 = 0xFF42;
@@ -478,17 +476,25 @@ impl Ppu {
             }
         }
     }
-}
 
-impl Bus for Ppu {
-    fn read8(&mut self, addr: u16) -> Result<u8, String> {
-        // if matches!(self.mode, PpuMode::DrawingPixels) {
-        //     return Ok(0xFF);
-        // }
+    pub fn read8(&mut self, addr: u16) -> Result<u8, String> {
+        let vram_accessible = match self.mode {
+            PpuMode::HBlank => true,
+            PpuMode::VBlank => true,
+            PpuMode::OamScan => true,
+            PpuMode::DrawingPixels => false,
+        };
+
+        let oam_accessible = match self.mode {
+            PpuMode::HBlank => true,
+            PpuMode::VBlank => true,
+            PpuMode::OamScan => false,
+            PpuMode::DrawingPixels => false,
+        };
 
         match addr {
-            0x8000..=0x9FFF => Ok(self.vram[(addr - 0x8000) as usize]),
-            0xFE00..=0xFE9F => Ok(self.oam[(addr - 0xFE00) as usize]),
+            0x8000..=0x9FFF if vram_accessible => Ok(self.vram[(addr - 0x8000) as usize]),
+            0xFE00..=0xFE9F if oam_accessible => Ok(self.oam[(addr - 0xFE00) as usize]),
             LCDC_REG => Ok(self.lcdc),
             STAT_REG => Ok(self.stat),
             SCY_REG => Ok(self.scy),
@@ -500,18 +506,30 @@ impl Bus for Ppu {
             BGP_REG => Ok(self.bgp),
             OBP0_REG => Ok(self.obp0),
             OBP1_REG => Ok(self.obp1),
-            _ => unreachable!(),
+            _ => Ok(0xFF),
         }
     }
 
-    fn write8(&mut self, addr: u16, value: u8) -> Result<(), String> {
-        // if matches!(self.mode, PpuMode::DrawingPixels) {
-        //     return Ok(());
-        // }
+    pub fn write8(&mut self, addr: u16, value: u8) -> Result<(), String> {
+        let vram_accessible = !self.lcd_enabled()
+            || match self.mode {
+                PpuMode::HBlank => true,
+                PpuMode::VBlank => true,
+                PpuMode::OamScan => true,
+                PpuMode::DrawingPixels => true,
+            };
+
+        let oam_accessible = !self.lcd_enabled()
+            || match self.mode {
+                PpuMode::HBlank => true,
+                PpuMode::VBlank => true,
+                PpuMode::OamScan => false,
+                PpuMode::DrawingPixels => false,
+            };
 
         match addr {
-            0x8000..=0x9FFF => self.vram[(addr - 0x8000) as usize] = value,
-            0xFE00..=0xFE9F => self.oam[(addr - 0xFE00) as usize] = value,
+            0x8000..=0x9FFF if vram_accessible => self.vram[(addr - 0x8000) as usize] = value,
+            0xFE00..=0xFE9F if oam_accessible => self.oam[(addr - 0xFE00) as usize] = value,
             LCDC_REG => self.write_lcdc(value),
             STAT_REG => self.write_stat(value),
             SCY_REG => self.scy = value,
@@ -526,7 +544,7 @@ impl Bus for Ppu {
             BGP_REG => self.bgp = value,
             OBP0_REG => self.obp0 = value,
             OBP1_REG => self.obp1 = value,
-            _ => unreachable!(),
+            _ => {}
         };
         Ok(())
     }

@@ -4,19 +4,18 @@ mod cpu;
 mod debugger;
 mod display;
 mod joypad;
-mod memory;
 mod ppu;
 mod timer;
 
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
+use bus::Bus;
 use cartridge::Cartridge;
 use clap::Parser;
 use cpu::Cpu;
 use debugger::{Debugger, DebuggerMode};
 use display::Display;
-use memory::Memory;
 use sdl2::keyboard::Keycode;
 
 use crate::joypad::Button;
@@ -71,7 +70,7 @@ fn main() -> Result<(), String> {
     };
     println!("Successfully loaded cartridge: {}", cart.title());
 
-    let mut memory = Memory::new(cart);
+    let mut bus = Bus::new(cart);
     let mut cpu = Cpu::new();
 
     let sdl_context = sdl2::init()?;
@@ -86,7 +85,7 @@ fn main() -> Result<(), String> {
     let mut speed_multiplier = 1.0;
 
     loop {
-        if handle_events(&mut event_pump, &mut memory, &mut debugger, &mut cpu, &mut speed_multiplier) {
+        if handle_events(&mut event_pump, &mut bus, &mut debugger, &mut cpu, &mut speed_multiplier) {
             break;
         };
 
@@ -106,13 +105,13 @@ fn main() -> Result<(), String> {
             while ran < CYCLES_PER_FRAME {
                 if args.debug {
                     if debugger.is_run_mode() {
-                        let cycles = cpu.step(&mut memory);
-                        memory.step(cycles);
+                        let cycles = cpu.step(&mut bus);
+                        bus.step(cycles);
                         ran += cycles as u32;
                     } else if debugger.is_step_mode() {
                         if debugger.step_requested {
-                            let cycles = cpu.step(&mut memory);
-                            memory.step(cycles);
+                            let cycles = cpu.step(&mut bus);
+                            bus.step(cycles);
                             debugger.step_requested = false;
                             ran += cycles as u32;
                         } else {
@@ -120,8 +119,8 @@ fn main() -> Result<(), String> {
                         }
                     }
                 } else {
-                    let cycles = cpu.step(&mut memory);
-                    memory.step(cycles);
+                    let cycles = cpu.step(&mut bus);
+                    bus.step(cycles);
                     ran += cycles as u32;
                 }
             }
@@ -131,29 +130,29 @@ fn main() -> Result<(), String> {
         if args.debug {
             debugger.canvas.clear();
             debugger.draw_cpu_state(&cpu);
-            debugger.draw_ppu_state(&memory.ppu, memory.oam_dma_cycles_left);
-            let pc_region = cpu.memory_around_pc(&mut memory, 16);
+            debugger.draw_ppu_state(&bus.ppu, bus.oam_dma_cycles_left);
+            let pc_region = cpu.memory_around_pc(&mut bus, 16);
             debugger.draw_memory_region("PC Region", &pc_region, 420, 10);
 
-            debugger.draw_memory_region("Interrupt Flags", &memory.range(0xFF08, 1), 10, 170);
-            debugger.draw_memory_region("Interrupt Enable", &memory.range(0xFFFF, 1), 10, 210);
+            debugger.draw_memory_region("Interrupt Flags", &bus.range(0xFF08, 1), 10, 170);
+            debugger.draw_memory_region("Interrupt Enable", &bus.range(0xFFFF, 1), 10, 210);
 
-            debugger.draw_memory_region("Timer", &memory.range(0xFF04, 4), 420, 140);
-            debugger.draw_memory_region("Joypad", &memory.range(0xFF00, 4), 420, 190);
+            debugger.draw_memory_region("Timer", &bus.range(0xFF04, 4), 420, 140);
+            debugger.draw_memory_region("Joypad", &bus.range(0xFF00, 4), 420, 190);
 
-            debugger.draw_memory_region("Ivec", &memory.range(0x01f2, 0xA0), 420, 280);
+            debugger.draw_memory_region("Ivec", &bus.range(0x01f2, 0xA0), 420, 280);
             // debugger.draw_memory_region("VRAM", &memory.range(0x9c00, 0x20), 420, 380);
 
             debugger.present();
         }
 
-        display.draw(&memory.ppu.frame_buf);
+        display.draw(&bus.ppu.frame_buf);
     }
 
     Ok(())
 }
 
-pub fn handle_events(event_pump: &mut sdl2::EventPump, bus: &mut Memory, debugger: &mut Debugger, cpu: &mut Cpu, speed_multiplier: &mut f64) -> bool {
+pub fn handle_events(event_pump: &mut sdl2::EventPump, bus: &mut Bus, debugger: &mut Debugger, cpu: &mut Cpu, speed_multiplier: &mut f64) -> bool {
     for event in event_pump.poll_iter() {
         match event {
             sdl2::event::Event::Quit { .. } => return true,

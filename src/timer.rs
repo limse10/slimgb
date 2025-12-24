@@ -12,7 +12,7 @@ impl Timer {
         Self { div: 0, tima: 0, tma: 0, tac: 0 }
     }
 
-    pub fn step(&mut self, cycles: u8, bus: &mut impl Bus) {
+    pub fn step(&mut self, cycles: u8, bus: &mut Bus) {
         for _ in 0..cycles {
             let prev_bit = self.timer_bit();
             self.div = self.div.wrapping_add(1);

@@ -1,5 +1,4 @@
 use crate::bus::Bus;
-use crate::memory::Memory;
 use crate::timer::Timer;
 
 pub enum CpuState {
@@ -182,7 +181,7 @@ impl Cpu {
         self.state = CpuState::Running;
     }
 
-    pub fn step(&mut self, bus: &mut impl Bus) -> u8 {
+    pub fn step(&mut self, bus: &mut Bus) -> u8 {
         let cycles = match self.state {
             CpuState::Running => {
                 let interrupt_cycles = self.handle_interrupts(bus);
@@ -214,39 +213,39 @@ impl Cpu {
         cycles
     }
 
-    fn halt_should_wake(&self, bus: &mut impl Bus) -> bool {
+    fn halt_should_wake(&self, bus: &mut Bus) -> bool {
         let ie = bus.read8(0xFFFF).unwrap();
         let iflag = bus.read8(0xFF0F).unwrap();
         let pending = ie & iflag;
         !self.ime && pending != 0
     }
 
-    fn fetch8(&mut self, bus: &mut impl Bus) -> u8 {
+    fn fetch8(&mut self, bus: &mut Bus) -> u8 {
         let pc = self.pc;
         self.pc = self.pc.wrapping_add(1);
         bus.read8(pc).unwrap()
     }
 
-    fn fetch16(&mut self, bus: &mut impl Bus) -> u16 {
+    fn fetch16(&mut self, bus: &mut Bus) -> u16 {
         let lo = self.fetch8(bus) as u16;
         let hi = self.fetch8(bus) as u16;
         (hi << 8) | lo
     }
 
-    fn read8(&mut self, bus: &mut impl Bus, addr: u16) -> Result<u8, String> {
+    fn read8(&mut self, bus: &mut Bus, addr: u16) -> Result<u8, String> {
         match addr {
             0xFF04..=0xFF07 => Ok(self.timer.read(addr)),
             _ => bus.read8(addr),
         }
     }
-    fn write8(&mut self, bus: &mut impl Bus, addr: u16, value: u8) -> Result<(), String> {
+    fn write8(&mut self, bus: &mut Bus, addr: u16, value: u8) -> Result<(), String> {
         match addr {
             0xFF04..=0xFF07 => Ok(self.timer.write(addr, value)),
             _ => bus.write8(addr, value),
         }
     }
 
-    fn decode(&mut self, bus: &mut impl Bus) -> Instr {
+    fn decode(&mut self, bus: &mut Bus) -> Instr {
         let opcode = self.fetch8(bus);
 
         match opcode {
@@ -815,7 +814,7 @@ impl Cpu {
         self.f & FLAG_C != 0
     }
 
-    fn push16(&mut self, bus: &mut impl Bus, val: u16) {
+    fn push16(&mut self, bus: &mut Bus, val: u16) {
         self.sp = self.sp.wrapping_sub(2);
         let hi = (val >> 8) as u8;
         let lo = (val & 0xFF) as u8;
@@ -823,7 +822,7 @@ impl Cpu {
         bus.write8(self.sp.wrapping_add(1), hi).unwrap();
     }
 
-    fn pop16(&mut self, bus: &mut impl Bus) -> u16 {
+    fn pop16(&mut self, bus: &mut Bus) -> u16 {
         let lo = bus.read8(self.sp).unwrap() as u16;
         let hi = bus.read8(self.sp.wrapping_add(1)).unwrap() as u16;
         self.sp = self.sp.wrapping_add(2);
@@ -922,7 +921,7 @@ impl Cpu {
         (result, carry)
     }
 
-    fn execute(&mut self, instr: Instr, bus: &mut impl Bus) -> u8 {
+    fn execute(&mut self, instr: Instr, bus: &mut Bus) -> u8 {
         match instr {
             Instr::Nop { cycles } => cycles,
             Instr::Stop { cycles } => cycles,
@@ -1490,7 +1489,7 @@ impl Cpu {
         }
     }
 
-    pub fn memory_around_pc(&mut self, bus: &mut Memory, radius: usize) -> Vec<(u16, u8)> {
+    pub fn memory_around_pc(&mut self, bus: &mut Bus, radius: usize) -> Vec<(u16, u8)> {
         let mut result = Vec::new();
         let start = self.pc.saturating_sub(radius as u16);
         let end = self.pc.saturating_add(radius as u16);
@@ -1503,7 +1502,7 @@ impl Cpu {
         result
     }
 
-    fn handle_interrupts(&mut self, bus: &mut impl Bus) -> u8 {
+    fn handle_interrupts(&mut self, bus: &mut Bus) -> u8 {
         if !self.ime {
             return 0;
         }

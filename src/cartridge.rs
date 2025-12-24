@@ -1,4 +1,3 @@
-use crate::bus::Bus;
 use std::fs::File;
 use std::io::Read;
 
@@ -106,10 +105,8 @@ impl Cartridge {
         }
         Ok(())
     }
-}
 
-impl Bus for Cartridge {
-    fn read8(&mut self, addr: u16) -> Result<u8, String> {
+    pub fn read8(&mut self, addr: u16) -> Result<u8, String> {
         match addr {
             0x0000..=0x3FFF => Ok(self.rom[addr as usize]),
             0x4000..=0x7FFF => {
@@ -127,7 +124,7 @@ impl Bus for Cartridge {
         }
     }
 
-    fn write8(&mut self, addr: u16, value: u8) -> Result<(), String> {
+    pub fn write8(&mut self, addr: u16, value: u8) -> Result<(), String> {
         match addr {
             0x0000..=0x7FFF => match self.mbc {
                 Mbc::None => {}
