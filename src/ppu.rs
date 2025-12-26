@@ -1,3 +1,5 @@
+use crate::interrupts::{InterruptType, request_interrupt};
+
 const LCDC_REG: u16 = 0xFF40;
 const STAT_REG: u16 = 0xFF41;
 const SCY_REG: u16 = 0xFF42;
@@ -9,7 +11,7 @@ const WX_REG: u16 = 0xFF4B;
 const BGP_REG: u16 = 0xFF47;
 const OBP0_REG: u16 = 0xFF48;
 const OBP1_REG: u16 = 0xFF49;
-pub const OAM_DMA_REG: u16 = 0xFF46;
+pub const REG_OAM_DMA: u16 = 0xFF46;
 
 const LCDC_LCD_ENABLE: u8 = 1 << 7;
 const LCDC_WINDOW_TILEMAP: u8 = 1 << 6;
@@ -108,7 +110,7 @@ impl Ppu {
         }
     }
 
-    pub fn step(&mut self, cpu_cycles: u8) -> (bool, bool) {
+    pub fn step(&mut self, cpu_cycles: u8, iflag: &mut u8) {
         self.cycles += cpu_cycles as u16;
         if self.ly == 0 {
             self.window_line = 0;
@@ -146,12 +148,17 @@ impl Ppu {
                 }
             }
         };
-        let vblank_irq = self.vblank_int;
-        self.vblank_int = false;
+
+        if self.vblank_int {
+            self.vblank_int = false;
+            request_interrupt(iflag, InterruptType::VBlank);
+        }
+
         self.check_stat_interrupt();
-        let stat_irq = self.stat_int;
-        self.stat_int = false;
-        (vblank_irq, stat_irq)
+        if self.stat_int {
+            self.stat_int = false;
+            request_interrupt(iflag, InterruptType::Stat);
+        }
     }
 
     fn draw_bg_scanline(&mut self) {

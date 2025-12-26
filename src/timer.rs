@@ -1,4 +1,9 @@
-use crate::bus::Bus;
+use crate::interrupts::{InterruptType, request_interrupt};
+
+pub const REG_DIV: u16 = 0xFF04;
+pub const REG_TIMA: u16 = 0xFF05;
+pub const REG_TMA: u16 = 0xFF06;
+pub const REG_TAC: u16 = 0xFF07;
 
 pub struct Timer {
     div: u16,
@@ -12,11 +17,10 @@ impl Timer {
         Self { div: 0, tima: 0, tma: 0, tac: 0 }
     }
 
-    pub fn step(&mut self, cycles: u8, bus: &mut Bus) {
+    pub fn step(&mut self, cycles: u8, iflag: &mut u8) {
         for _ in 0..cycles {
             let prev_bit = self.timer_bit();
             self.div = self.div.wrapping_add(1);
-            bus.write8(0xFF04, (self.div >> 8) as u8).ok();
 
             let new_bit = self.timer_bit();
             if self.enabled() && prev_bit == 1 && new_bit == 0 {
@@ -24,13 +28,10 @@ impl Timer {
 
                 if overflow {
                     self.tima = self.tma;
-                    let iflag = bus.read8(0xFF0F).unwrap();
-                    bus.write8(0xFF0F, iflag | 0x04).unwrap();
+                    request_interrupt(iflag, InterruptType::Timer);
                 } else {
                     self.tima = new_tima;
                 }
-
-                bus.write8(0xFF05, self.tima).ok();
             }
         }
     }
@@ -50,20 +51,20 @@ impl Timer {
     }
     pub fn read(&self, addr: u16) -> u8 {
         match addr {
-            0xFF04 => (self.div >> 8) as u8,
-            0xFF05 => self.tima,
-            0xFF06 => self.tma,
-            0xFF07 => self.tac,
+            REG_DIV => (self.div >> 8) as u8,
+            REG_TIMA => self.tima,
+            REG_TMA => self.tma,
+            REG_TAC => self.tac,
             _ => 0,
         }
     }
 
     pub fn write(&mut self, addr: u16, val: u8) {
         match addr {
-            0xFF04 => self.div = 0,
-            0xFF05 => self.tima = val,
-            0xFF06 => self.tma = val,
-            0xFF07 => self.tac = val & 0b111,
+            REG_DIV => self.div = 0,
+            REG_TIMA => self.tima = val,
+            REG_TMA => self.tma = val,
+            REG_TAC => self.tac = val & 0b111,
             _ => {}
         }
     }

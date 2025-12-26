@@ -1,3 +1,5 @@
+use crate::interrupts::{InterruptType, request_interrupt};
+
 #[derive(Debug)]
 pub struct Joypad {
     select_buttons: bool,
@@ -93,7 +95,7 @@ impl Joypad {
         let state = buttons;
 
         if (self.last_state & !state) != 0 {
-            *iflag |= 0x10; // joypad interrupt
+            request_interrupt(iflag, InterruptType::Joypad);
         }
 
         self.last_state = state;

@@ -1,15 +1,20 @@
 use crate::{
     cartridge::Cartridge,
     joypad::Joypad,
-    ppu::{OAM_DMA_REG, Ppu},
+    ppu::{Ppu, REG_OAM_DMA},
+    timer::{REG_DIV, REG_TAC, Timer},
 };
 const REG_SERIAL_DATA: u16 = 0xFF01;
 const REG_SERIAL_CTRL: u16 = 0xFF02;
+
+pub const REG_IE: u16 = 0xFFFF;
+pub const REG_IF: u16 = 0xFF0F;
 
 pub struct Bus {
     pub cart: Cartridge, // 0x0000 to 0x7FFF ROM, 0xA000 - 0xBFFF External RAM
     pub ppu: Ppu,
     pub joypad: Joypad,
+    pub timer: Timer,
     pub wram: [[u8; 0x2000]; 8], // 8KiB 0xC000 to DFFF
     pub iflag: u8,
     pub io: [u8; 0x80],   // 0xFF00 to 0xFF7F
@@ -24,33 +29,23 @@ impl Bus {
     pub fn new(cart: Cartridge) -> Self {
         Self {
             cart,
+            joypad: Joypad::new(),
+            ppu: Ppu::new(),
+            timer: Timer::new(),
             wram: [[0; 0x2000]; 8],
             io: [0; 0x80],
             hram: [0; 0x7f],
             ie: 0,
             wram_bank: 1,
-            ppu: Ppu::new(),
             oam_dma_cycles_left: 0,
-            joypad: Joypad::new(),
             iflag: 0,
         }
     }
 
     pub fn step(&mut self, cycles: u8) {
-        let (lcd_irq, stat_irq) = self.ppu.step(cycles);
+        self.timer.step(cycles, &mut self.iflag);
+        self.ppu.step(cycles, &mut self.iflag);
         self.oam_dma_cycles_left = self.oam_dma_cycles_left.saturating_sub(cycles as u16);
-        if lcd_irq {
-            let iflag = self.read8(0xFF0F).unwrap();
-            self.write8(0xFF0F, iflag | 0x01).unwrap();
-        }
-        if stat_irq {
-            let iflag = self.read8(0xFF0F).unwrap();
-            self.write8(0xFF0F, iflag | 0x02).unwrap();
-        }
-
-        if !self.oam_dma_cycles_left > 0 {
-            return;
-        }
     }
 
     fn oam_dma_start(&mut self, addr: u16) {
@@ -85,18 +80,18 @@ impl Bus {
             0xA000..=0xBFFF => self.cart.read8(addr),
             0xC000..=0xCFFF => Ok(self.wram[0][(addr - 0xC000) as usize]),
             0xD000..=0xDFFF => Ok(self.wram[self.wram_bank][(addr - 0xD000) as usize]),
-            // Echo
             0xE000..=0xEFFF => Ok(self.wram[0][(addr - 0xE000) as usize]),
             0xF000..=0xFDFF => Ok(self.wram[self.wram_bank][(addr - 0xF000) as usize]),
             0xFE00..=0xFE9F => self.ppu.read8(addr),
             0xFF40..=0xFF4B => self.ppu.read8(addr),
             0xFF00 => Ok(self.joypad.read(&mut self.iflag)),
             0xFF01 => Ok(0xFF),
-            0xFF0F => Ok(self.iflag | 0xE0),
+            REG_DIV..=REG_TAC => Ok(self.timer.read(addr)),
+            REG_IF => Ok(self.iflag | 0xE0),
             0xFF00..=0xFF7F => Ok(self.io[(addr - 0xFF00) as usize]),
             0xFF80..=0xFFFE => Ok(self.hram[(addr - 0xFF80) as usize]),
-            0xFFFF => Ok(self.ie),
-            _ => Err(format!("Invalid memory read: {:#04x}", addr)),
+            REG_IE => Ok(self.ie),
+            _ => Ok(0xFF),
         }
     }
 
@@ -120,7 +115,6 @@ impl Bus {
             0xA000..=0xBFFF => return self.cart.write8(addr, value),
             0xC000..=0xCFFF => self.wram[0][(addr - 0xC000) as usize] = value,
             0xD000..=0xDFFF => self.wram[self.wram_bank][(addr - 0xD000) as usize] = value,
-            // Echo
             0xE000..=0xEFFF => self.wram[0][(addr - 0xE000) as usize] = value,
             0xF000..=0xFDFF => self.wram[self.wram_bank][(addr - 0xF000) as usize] = value,
             0xFE00..=0xFE9F => return self.ppu.write8(addr, value),
@@ -128,22 +122,24 @@ impl Bus {
                 print!("{}", value as char); // print to stdout
             }
             REG_SERIAL_CTRL => {}
-            OAM_DMA_REG => {
+            REG_OAM_DMA => {
                 let src_addr = (value as u16) << 8;
                 self.oam_dma_start(src_addr)
             }
+            REG_DIV..=REG_TAC => self.timer.write(addr, value),
             0xFF40..=0xFF4B => return self.ppu.write8(addr, value),
             0xFF00 => return self.joypad.write(value),
-            0xFF0F => self.iflag = value & 0x1F,
+            REG_IF => self.iflag = value & 0x1F,
             0xFF00..=0xFF7F => self.io[(addr - 0xFF00) as usize] = value,
             0xFF80..=0xFFFE => self.hram[(addr - 0xFF80) as usize] = value,
-            0xFFFF => self.ie = value,
-            _ => {} // return Err(format!("Invalid memory write: {:#04x}", addr)),
+            REG_IE => self.ie = value,
+            _ => {}
         };
         Ok(())
     }
 }
 
+#[inline]
 fn is_hram(addr: u16) -> bool {
     match addr {
         0xFF80..=0xFFFE => true,

@@ -3,6 +3,7 @@ mod cartridge;
 mod cpu;
 mod debugger;
 mod display;
+mod interrupts;
 mod joypad;
 mod ppu;
 mod timer;
@@ -106,12 +107,10 @@ fn main() -> Result<(), String> {
                 if args.debug {
                     if debugger.is_run_mode() {
                         let cycles = cpu.step(&mut bus);
-                        bus.step(cycles);
                         ran += cycles as u32;
                     } else if debugger.is_step_mode() {
                         if debugger.step_requested {
                             let cycles = cpu.step(&mut bus);
-                            bus.step(cycles);
                             debugger.step_requested = false;
                             ran += cycles as u32;
                         } else {
@@ -120,7 +119,6 @@ fn main() -> Result<(), String> {
                     }
                 } else {
                     let cycles = cpu.step(&mut bus);
-                    bus.step(cycles);
                     ran += cycles as u32;
                 }
             }
@@ -168,8 +166,7 @@ pub fn handle_events(event_pump: &mut sdl2::EventPump, bus: &mut Bus, debugger: 
                         }
                         Keycode::C => {
                             for _ in 0..32 {
-                                let cycles = cpu.step(bus);
-                                bus.step(cycles);
+                                cpu.step(bus);
                             }
                         }
                         Keycode::R => {
