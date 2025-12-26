@@ -208,7 +208,7 @@ pub fn handle_events(event_pump: &mut sdl2::EventPump, bus: &mut Bus, debugger: 
 
 fn map_key(key: Keycode) -> Option<Button> {
     match key {
-        Keycode::Z | Keycode::A | Keycode::Space => Some(Button::A),
+        Keycode::Z | Keycode::A => Some(Button::A),
         Keycode::X | Keycode::B => Some(Button::B),
         Keycode::Backspace => Some(Button::Select),
         Keycode::Return => Some(Button::Start),

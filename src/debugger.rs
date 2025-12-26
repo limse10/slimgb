@@ -32,7 +32,7 @@ impl<'a> Debugger<'a> {
         Ok(Debugger {
             canvas,
             font,
-            mode: DebuggerMode::Run,
+            mode: DebuggerMode::Step,
             step_requested: false,
         })
     }
