@@ -204,9 +204,6 @@ impl Cpu {
                     real_cycles = interrupt_cycles;
                 } else {
                     let instr = self.decode(bus);
-                    let pc = self.pc;
-                    let sp = self.sp;
-                    let at_stack = self.at_stack(bus);
                     cur_instr = instr;
                     real_cycles = self.execute(instr, bus);
                 }
@@ -844,15 +841,6 @@ impl Cpu {
         self.sp = self.sp.wrapping_sub(1);
         bus.write8(self.sp, lo).unwrap();
         self.cycle_tick(bus);
-    }
-
-    fn at_stack(&mut self, bus: &mut Bus) -> u16 {
-        let mut sp = self.sp;
-        let lo = bus.read8(sp).unwrap() as u16;
-        sp = sp.wrapping_add(1);
-        let hi = bus.read8(sp).unwrap() as u16;
-        sp = sp.wrapping_add(1);
-        (hi << 8) | lo
     }
 
     fn pop16(&mut self, bus: &mut Bus) -> u16 {

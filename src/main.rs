@@ -5,6 +5,7 @@ mod debugger;
 mod display;
 mod interrupts;
 mod joypad;
+mod mbc;
 mod ppu;
 mod timer;
 
@@ -69,7 +70,7 @@ fn main() -> Result<(), String> {
             return Err(e);
         }
     };
-    println!("Successfully loaded cartridge: {}", cart.title());
+    println!("Successfully loaded cartridge: {}", cart.title);
 
     let mut bus = Bus::new(cart);
     let mut cpu = Cpu::new();
