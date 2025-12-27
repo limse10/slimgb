@@ -1,7 +1,7 @@
 use std::fs::File;
 use std::io::Read;
 
-use crate::mbc::{Mbc, Mbc1, Mbc2, Mbc3, NoMbc};
+use crate::mbc::{Mbc, Mbc1, Mbc2, Mbc3, Mbc5, NoMbc};
 
 #[derive(Clone)]
 pub enum GBMode {
@@ -78,7 +78,7 @@ impl Cartridge {
             0x15 | 0x16 | 0x17 => {
                 unimplemented!()
             }
-            0x19 | 0x1A | 0x1B | 0x1C | 0x1D | 0x1E => unimplemented!(),
+            0x19 | 0x1A | 0x1B | 0x1C | 0x1D | 0x1E => Box::new(Mbc5::new(rom, ram_size)),
             _ => unimplemented!(),
         };
 

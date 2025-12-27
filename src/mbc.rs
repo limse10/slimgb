@@ -418,3 +418,90 @@ impl Mbc for Mbc3 {
         }
     }
 }
+
+pub struct Mbc5 {
+    rom: Vec<u8>,
+    ram: Vec<u8>,
+
+    rom_bank: u16, // 9-bit, 0..=511
+    ram_bank: u8,  // 0..=15
+    ram_enabled: bool,
+}
+
+impl Mbc5 {
+    pub fn new(rom: Vec<u8>, ram_size: usize) -> Self {
+        Self {
+            rom,
+            ram: vec![0xFF; ram_size],
+            rom_bank: 1,
+            ram_bank: 0,
+            ram_enabled: false,
+        }
+    }
+}
+
+impl Mbc for Mbc5 {
+    fn read_rom(&mut self, addr: u16) -> u8 {
+        match addr {
+            0x0000..=0x3FFF => self.rom[addr as usize],
+            0x4000..=0x7FFF => {
+                let bank = self.rom_bank as usize;
+                let offset = bank * 0x4000 + (addr as usize - 0x4000);
+                if offset < self.rom.len() { self.rom[offset] } else { 0xFF }
+            }
+            _ => 0xFF,
+        }
+    }
+
+    fn write_rom(&mut self, addr: u16, value: u8) {
+        match addr {
+            // RAM enable
+            0x0000..=0x1FFF => {
+                self.ram_enabled = (value & 0x0F) == 0x0A;
+            }
+
+            // ROM bank lower 8 bits
+            0x2000..=0x2FFF => {
+                self.rom_bank = (self.rom_bank & 0x100) | (value as u16);
+                if self.rom_bank == 0 {
+                    self.rom_bank = 1;
+                }
+            }
+
+            // ROM bank 9th bit
+            0x3000..=0x3FFF => {
+                self.rom_bank = (self.rom_bank & 0xFF) | (((value as u16) & 1) << 8);
+                if self.rom_bank == 0 {
+                    self.rom_bank = 1;
+                }
+            }
+
+            // RAM bank select
+            0x4000..=0x5FFF => {
+                self.ram_bank = value & 0x0F;
+            }
+
+            _ => {}
+        }
+    }
+
+    fn read_ram(&mut self, addr: u16) -> u8 {
+        if !self.ram_enabled || self.ram.is_empty() {
+            return 0xFF;
+        }
+        let bank = self.ram_bank as usize;
+        let offset = bank * 0x2000 + (addr as usize - 0xA000);
+        if offset < self.ram.len() { self.ram[offset] } else { 0xFF }
+    }
+
+    fn write_ram(&mut self, addr: u16, value: u8) {
+        if !self.ram_enabled || self.ram.is_empty() {
+            return;
+        }
+        let bank = self.ram_bank as usize;
+        let offset = bank * 0x2000 + (addr as usize - 0xA000);
+        if offset < self.ram.len() {
+            self.ram[offset] = value;
+        }
+    }
+}
