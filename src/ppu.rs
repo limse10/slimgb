@@ -1,3 +1,4 @@
+
 use crate::{
     display::DMG_COLORS,
     interrupts::{InterruptType, request_interrupt},
@@ -20,6 +21,7 @@ pub const REG_BCPS: u16 = 0xFF68;
 pub const REG_BCPD: u16 = 0xFF69;
 pub const REG_OCPS: u16 = 0xFF6A;
 pub const REG_OCPD: u16 = 0xFF6B;
+pub const REG_OPRI: u16 = 0xFF6C;
 
 const LCDC_LCD_ENABLE: u8 = 1 << 7;
 const LCDC_WINDOW_TILEMAP: u8 = 1 << 6;
@@ -89,9 +91,12 @@ pub struct Ppu {
     pub cgb_mode: bool,
     pub bgp_index: u8,
     pub obp_index: u8,
+    pub bg_priority: [[bool; 160]; 144],     // true if BG pixel has priority
+    pub bg_transparency: [[bool; 160]; 144], // true if BG pixel is color 0
+    pub opri: u8,
 }
 
-#[derive(PartialEq, Clone)]
+#[derive(PartialEq, Clone, Debug)]
 pub enum PpuMode {
     HBlank,
     VBlank,
@@ -124,11 +129,14 @@ impl Ppu {
             window_line: 0,
             prev_mode: PpuMode::HBlank,
             prev_ly_eq_lyc: false,
-            bg_palettes: [[0; 4]; 8],
-            obj_palettes: [[0; 4]; 8],
+            bg_palettes: [[0xFF; 4]; 8],
+            obj_palettes: [[0xFF; 4]; 8],
             cgb_mode: is_cgb,
             bgp_index: 0,
             obp_index: 0,
+            bg_priority: [[false; 160]; 144],
+            bg_transparency: [[false; 160]; 144],
+            opri: 0x01,
         }
     }
 
@@ -187,7 +195,7 @@ impl Ppu {
         if self.ly >= 144 {
             return;
         }
-        if !self.bg_enabled() {
+        if !self.cgb_mode && !self.bg_enabled() {
             return;
         }
 
@@ -231,11 +239,22 @@ impl Ppu {
             let color = ((high >> bit) & 1) << 1 | ((low >> bit) & 1);
 
             let rgb = self.map_bg_pixel(color, attr);
+
             self.frame_buf[self.ly as usize][x as usize] = rgb;
+
+            let priority = if self.cgb_mode { attr & 0x80 != 0 } else { false };
+            self.bg_transparency[self.ly as usize][x as usize] = color == 0;
+            self.bg_priority[self.ly as usize][x as usize] = color != 0 && priority;
         }
     }
 
     fn draw_scanline(&mut self) {
+        let y = self.ly as usize;
+        for x in 0..160 {
+            self.bg_priority[y][x] = false;
+            self.bg_transparency[y][x] = true;
+        }
+
         self.draw_bg_scanline();
         self.draw_window_scanline();
         self.draw_sprites_scanline();
@@ -298,6 +317,10 @@ impl Ppu {
 
             let rgb = self.map_bg_pixel(color, attr);
             self.frame_buf[self.ly as usize][screen_x as usize] = rgb;
+
+            let priority = if self.cgb_mode { attr & 0x80 != 0 } else { false };
+            self.bg_transparency[self.ly as usize][screen_x as usize] = color == 0;
+            self.bg_priority[self.ly as usize][screen_x as usize] = color != 0 && priority;
             drew_window = true;
         }
 
@@ -446,6 +469,7 @@ impl Ppu {
             self.ly = 0;
             self.cycles = 0;
             self.set_mode(PpuMode::HBlank);
+            self.bg_priority = [[false; 160]; 144];
         }
     }
     pub fn update_lyc(&mut self) -> bool {
@@ -477,6 +501,11 @@ impl Ppu {
         sprites
     }
 
+    #[inline]
+    fn obj_x_priority(&mut self) -> bool {
+        self.opri & 0x01 == 0x01
+    }
+
     fn draw_sprites_scanline(&mut self) {
         if self.ly >= 144 || !self.obj_enabled() {
             return;
@@ -485,10 +514,12 @@ impl Ppu {
         let sprite_height = self.sprite_size();
         let mut sprites = self.sprites_on_scanline(self.ly);
 
-        sprites.sort_by(|a, b| match a.x.cmp(&b.x) {
-            std::cmp::Ordering::Equal => a.oam_index.cmp(&b.oam_index),
-            other => other,
-        });
+        if self.obj_x_priority() {
+            sprites.sort_by(|a, b| match a.x.cmp(&b.x) {
+                std::cmp::Ordering::Equal => a.oam_index.cmp(&b.oam_index),
+                other => other,
+            });
+        }
 
         for sprite in sprites.iter().rev() {
             let mut line = self.ly.wrapping_sub(sprite.y);
@@ -526,17 +557,14 @@ impl Ppu {
                     continue;
                 }
 
-                if sprite.attr & 0x80 != 0 {
-                    let pixel = &self.frame_buf[self.ly as usize][x as usize];
-                    let is_bg_nonzero = if self.cgb_mode {
-                        !(pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0)
-                    } else {
-                        pixel != &DMG_COLORS[0]
-                    };
-
-                    if is_bg_nonzero {
-                        continue;
-                    }
+                let bg_priority = self.bg_priority[self.ly as usize][x as usize];
+                let bg_transparency = self.bg_transparency[self.ly as usize][x as usize];
+                let obj_to_bg_priority = sprite.attr & 0x80 != 0;
+                if obj_to_bg_priority && !bg_transparency {
+                    continue;
+                }
+                if bg_priority {
+                    continue;
                 }
 
                 let rgb = self.map_obj_pixel(color, sprite.attr);
@@ -582,6 +610,7 @@ impl Ppu {
             REG_BCPD if self.cgb_mode && palettes_accessible => Ok(read_palette_byte(&self.bg_palettes, self.bgp_index)),
             REG_OCPS if self.cgb_mode => Ok(self.obp_index | 0x40),
             REG_OCPD if self.cgb_mode && palettes_accessible => Ok(read_palette_byte(&self.obj_palettes, self.obp_index)),
+            REG_OPRI if self.cgb_mode => Ok(self.opri & 0x01),
             _ => Ok(0xFF),
         }
     }
@@ -637,6 +666,7 @@ impl Ppu {
                     self.obp_index = (self.obp_index & 0x80) | ((self.obp_index + 1) & 0x3F);
                 }
             }
+            REG_OPRI if self.cgb_mode => self.opri = value & 0x01,
 
             _ => {}
         };

@@ -2,7 +2,7 @@ use crate::{
     apu::Apu,
     cartridge::{Cartridge, GBMode},
     joypad::Joypad,
-    ppu::{Ppu, REG_OAM_DMA, REG_VBK},
+    ppu::{Ppu, REG_OAM_DMA, REG_OPRI, REG_VBK},
     timer::{REG_DIV, REG_TAC, Timer},
 };
 
@@ -25,7 +25,7 @@ pub const APU_END: u16 = 0xFF3F;
 pub const PPU_START: u16 = 0xFF40;
 pub const PPU_END: u16 = 0xFF4B;
 pub const CGB_PPU_START: u16 = 0xFF68;
-pub const CGB_PPU_END: u16 = 0xFF6B;
+pub const CGB_PPU_END: u16 = 0xFF6C;
 pub const HRAM_START: u16 = 0xFF80;
 pub const HRAM_END: u16 = 0xFFFE;
 pub const IO_START: u16 = 0xFF00;
@@ -72,7 +72,11 @@ pub enum Speed {
 impl Bus {
     pub fn new(cart: Cartridge) -> Self {
         let is_cgb = matches!(cart.mode, GBMode::CGB);
-        Self {
+        let opri = match cart.mode {
+            GBMode::DMG => 1,
+            GBMode::CGB => 0,
+        };
+        let mut bus = Self {
             cart,
             joypad: Joypad::new(),
             ppu: Ppu::new(is_cgb),
@@ -88,7 +92,10 @@ impl Bus {
             pending_speed: Speed::Normal,
             current_speed: Speed::Normal,
             prepare_speed_switch: false,
-        }
+        };
+
+        let _ = bus.write8(REG_OPRI, opri);
+        bus
     }
 
     pub fn step(&mut self, cycles: u8) {
@@ -177,7 +184,8 @@ impl Bus {
             ECHO_START..=ECHO_END => self.read8(addr - 0x2000),
             OAM_START..=OAM_END => self.ppu.read8(addr),
             APU_START..=APU_END => Ok(self.apu.read(addr)),
-            PPU_START..=PPU_END | REG_VBK => self.ppu.read8(addr),
+            PPU_START..=PPU_END => self.ppu.read8(addr),
+            REG_VBK => self.ppu.read8(addr),
             CGB_PPU_START..=CGB_PPU_END => self.ppu.read8(addr),
             REG_JOYPAD => Ok(self.joypad.read(&mut self.iflag)),
             REG_SERIAL_DATA => Ok(0xFF),
@@ -187,8 +195,8 @@ impl Bus {
             REG_IE => Ok(self.ie),
             REG_KEY1 => Ok(self.read_key1()),
             REG_SVBK => Ok(self.wram_bank as u8),
-            HRAM_START..=HRAM_END => Ok(self.hram[(addr - 0xFF80) as usize]),
-            IO_START..=IO_END => Ok(self.io[(addr - 0xFF00) as usize]),
+            HRAM_START..=HRAM_END => Ok(self.hram[(addr - HRAM_START) as usize]),
+            IO_START..=IO_END => Ok(self.io[(addr - IO_START) as usize]),
             _ => Ok(0xFF),
         }
     }
@@ -222,7 +230,8 @@ impl Bus {
             REG_OAM_DMA => self.oam_dma_start((value as u16) << 8),
             REG_DIV..=REG_TAC => self.timer.write(addr, value),
             APU_START..=APU_END => self.apu.write(addr, value),
-            PPU_START..=PPU_END | REG_VBK => return self.ppu.write8(addr, value),
+            PPU_START..=PPU_END => return self.ppu.write8(addr, value),
+            REG_VBK => return self.ppu.write8(addr, value),
             REG_HDMA1 | REG_HDMA2 | REG_HDMA3 | REG_HDMA4 | REG_HDMA5 => {
                 println!("hdma");
             }
@@ -238,8 +247,8 @@ impl Bus {
                 }
             }
             REG_IE => self.ie = value,
-            HRAM_START..=HRAM_END => self.hram[(addr - 0xFF80) as usize] = value,
-            IO_START..=IO_END => self.io[(addr - 0xFF00) as usize] = value,
+            HRAM_START..=HRAM_END => self.hram[(addr - HRAM_START) as usize] = value,
+            IO_START..=IO_END => self.io[(addr - IO_START) as usize] = value,
             _ => {}
         };
         Ok(())

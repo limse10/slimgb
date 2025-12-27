@@ -150,8 +150,8 @@ fn main() -> Result<(), String> {
             debugger.draw_memory_region("Timer", &bus.range(0xFF04, 4), 420, 140);
             debugger.draw_memory_region("Joypad", &bus.range(0xFF00, 4), 420, 190);
 
-            debugger.draw_memory_region("Ivec", &bus.range(0x01f2, 0xA0), 420, 280);
-            // debugger.draw_memory_region("VRAM", &memory.range(0x9c00, 0x20), 420, 380);
+            // debugger.draw_memory_region("Ivec", &bus.range(0x01f2, 0xA0), 420, 280);
+            // debugger.draw_memory_region("VRAM", &bus.range(0x9857, 0x20), 420, 380);
 
             debugger.present();
         }
@@ -184,9 +184,7 @@ pub fn handle_events(event_pump: &mut sdl2::EventPump, bus: &mut Bus, debugger: 
                         Keycode::R => {
                             debugger.mode = DebuggerMode::Run;
                         }
-                        Keycode::P => {
-                            debugger.mode = DebuggerMode::Step; // optional pause key
-                        }
+                        Keycode::P => {}
                         Keycode::F => {
                             if *speed_multiplier == 1.0 {
                                 *speed_multiplier = 16.0;
