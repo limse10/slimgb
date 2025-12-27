@@ -1,4 +1,3 @@
-
 use crate::{
     display::DMG_COLORS,
     interrupts::{InterruptType, request_interrupt},
@@ -129,8 +128,8 @@ impl Ppu {
             window_line: 0,
             prev_mode: PpuMode::HBlank,
             prev_ly_eq_lyc: false,
-            bg_palettes: [[0xFF; 4]; 8],
-            obj_palettes: [[0xFF; 4]; 8],
+            bg_palettes: [[0xFFFF; 4]; 8],
+            obj_palettes: [[0xFFFF; 4]; 8],
             cgb_mode: is_cgb,
             bgp_index: 0,
             obp_index: 0,
@@ -579,7 +578,7 @@ impl Ppu {
             PpuMode::HBlank => true,
             PpuMode::VBlank => true,
             PpuMode::OamScan => true,
-            PpuMode::DrawingPixels => false,
+            PpuMode::DrawingPixels => self.cgb_mode,
         };
 
         let oam_accessible = match self.mode {
@@ -611,7 +610,10 @@ impl Ppu {
             REG_OCPS if self.cgb_mode => Ok(self.obp_index | 0x40),
             REG_OCPD if self.cgb_mode && palettes_accessible => Ok(read_palette_byte(&self.obj_palettes, self.obp_index)),
             REG_OPRI if self.cgb_mode => Ok(self.opri & 0x01),
-            _ => Ok(0xFF),
+            _ => {
+                println!("unknown ppu read {:04x}", addr);
+                Ok(0xFF)
+            }
         }
     }
 
@@ -668,7 +670,9 @@ impl Ppu {
             }
             REG_OPRI if self.cgb_mode => self.opri = value & 0x01,
 
-            _ => {}
+            _ => {
+                println!("unknown ppu write {:04x} = {:02x}", addr, value);
+            }
         };
         Ok(())
     }

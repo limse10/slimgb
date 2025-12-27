@@ -197,7 +197,10 @@ impl Bus {
             REG_SVBK => Ok(self.wram_bank as u8),
             HRAM_START..=HRAM_END => Ok(self.hram[(addr - HRAM_START) as usize]),
             IO_START..=IO_END => Ok(self.io[(addr - IO_START) as usize]),
-            _ => Ok(0xFF),
+            _ => {
+                println!("unknown bus read: {:04x}", addr);
+                Ok(0xFF)
+            }
         }
     }
 
@@ -249,7 +252,9 @@ impl Bus {
             REG_IE => self.ie = value,
             HRAM_START..=HRAM_END => self.hram[(addr - HRAM_START) as usize] = value,
             IO_START..=IO_END => self.io[(addr - IO_START) as usize] = value,
-            _ => {}
+            _ => {
+                println!("unknown bus write: {:04x} = {:02x}", addr, value)
+            }
         };
         Ok(())
     }
