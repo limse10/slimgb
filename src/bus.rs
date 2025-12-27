@@ -1,5 +1,6 @@
 use crate::{
-    cartridge::Cartridge,
+    apu::Apu,
+    cartridge::{Cartridge, GBMode},
     joypad::Joypad,
     ppu::{Ppu, REG_OAM_DMA},
     timer::{REG_DIV, REG_TAC, Timer},
@@ -19,6 +20,10 @@ pub const ECHO_START: u16 = 0xE000;
 pub const ECHO_END: u16 = 0xFDFF;
 pub const OAM_START: u16 = 0xFE00;
 pub const OAM_END: u16 = 0xFE9F;
+pub const APU_START: u16 = 0xFF10;
+pub const APU_END: u16 = 0xFF3F;
+pub const PPU_START: u16 = 0xFF40;
+pub const PPU_END: u16 = 0xFF4B;
 pub const HRAM_START: u16 = 0xFF80;
 pub const HRAM_END: u16 = 0xFFFE;
 pub const IO_START: u16 = 0xFF00;
@@ -30,12 +35,14 @@ pub const REG_IE: u16 = 0xFFFF;
 pub const REG_IF: u16 = 0xFF0F;
 pub const REG_JOYPAD: u16 = 0xFF00;
 pub const REG_KEY1: u16 = 0xFF4D;
+pub const REG_SVBK: u16 = 0xFF70;
 
 pub struct Bus {
     pub cart: Cartridge, // 0x0000 to 0x7FFF ROM, 0xA000 - 0xBFFF External RAM
     pub ppu: Ppu,
     pub joypad: Joypad,
     pub timer: Timer,
+    pub apu: Apu,
     pub wram: [[u8; 0x2000]; 8], // 8KiB 0xC000 to DFFF
     pub iflag: u8,
     pub io: [u8; 0x80],   // 0xFF00 to 0xFF7F
@@ -44,7 +51,15 @@ pub struct Bus {
 
     pub wram_bank: usize,
     pub oam_dma_cycles_left: u16,
-    pub double_speed: bool,
+    pub pending_speed: Speed,
+    pub current_speed: Speed,
+    pub prepare_speed_switch: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Speed {
+    Normal,
+    Double,
 }
 
 impl Bus {
@@ -54,6 +69,7 @@ impl Bus {
             joypad: Joypad::new(),
             ppu: Ppu::new(),
             timer: Timer::new(),
+            apu: Apu::new(),
             wram: [[0; 0x2000]; 8],
             io: [0; 0x80],
             hram: [0; 0x7f],
@@ -61,12 +77,10 @@ impl Bus {
             wram_bank: 1,
             oam_dma_cycles_left: 0,
             iflag: 0,
-            double_speed: false,
+            pending_speed: Speed::Normal,
+            current_speed: Speed::Normal,
+            prepare_speed_switch: false,
         }
-    }
-
-    pub fn is_double_speed(&mut self) -> bool {
-        false
     }
 
     pub fn step(&mut self, cycles: u8) {
@@ -74,6 +88,17 @@ impl Bus {
         self.timer.step(effective_cycles, &mut self.iflag);
         self.ppu.step(effective_cycles, &mut self.iflag);
         self.oam_dma_cycles_left = self.oam_dma_cycles_left.saturating_sub(effective_cycles as u16);
+        self.apu.step(effective_cycles);
+    }
+
+    #[inline]
+    pub fn is_cgb(&self) -> bool {
+        matches!(self.cart.mode, GBMode::CGB)
+    }
+
+    #[inline]
+    pub fn is_double_speed(&self) -> bool {
+        matches!(self.current_speed, Speed::Double)
     }
 
     fn oam_dma_start(&mut self, addr: u16) {
@@ -82,6 +107,13 @@ impl Bus {
             self.ppu.oam[i] = byte;
         }
         self.oam_dma_cycles_left = 200;
+    }
+
+    pub fn switch_speed(&mut self) {
+        if self.prepare_speed_switch {
+            self.current_speed = self.pending_speed;
+            println!("switch to {:?}", self.current_speed);
+        }
     }
 
     pub fn range(&mut self, start: u16, length: usize) -> Vec<(u16, u8)> {
@@ -101,6 +133,31 @@ impl Bus {
     }
 
     #[inline]
+    fn read_key1(&self) -> u8 {
+        if self.is_cgb() {
+            return 0xFF;
+        }
+
+        let speed = match self.current_speed {
+            Speed::Normal => 0x80,
+            Speed::Double => 0x00,
+        };
+
+        let prepare_bit = if self.prepare_speed_switch { 1 } else { 0 };
+
+        speed | 0x7E | prepare_bit
+    }
+
+    #[inline]
+    fn write_key1(&mut self, value: u8) {
+        if self.is_cgb() {
+            return;
+        }
+
+        self.prepare_speed_switch = value & 0x01 == 0x01;
+    }
+
+    #[inline]
     pub fn read8_unrestricted(&mut self, addr: u16) -> Result<u8, String> {
         match addr {
             ROM_START..=ROM_END => self.cart.read8(addr),
@@ -110,13 +167,16 @@ impl Bus {
             WRAM1_START..=WRAM1_END => Ok(self.wram[self.wram_bank][(addr - 0xD000) as usize]),
             ECHO_START..=ECHO_END => self.read8(addr - 0x2000),
             OAM_START..=OAM_END => self.ppu.read8(addr),
-            0xFF40..=0xFF4B => self.ppu.read8(addr),
+            APU_START..=APU_END => Ok(self.apu.read(addr)),
+            PPU_START..=PPU_END => self.ppu.read8(addr),
             REG_JOYPAD => Ok(self.joypad.read(&mut self.iflag)),
             REG_SERIAL_DATA => Ok(0xFF),
+            REG_SERIAL_CTRL => Ok(0xFF),
             REG_DIV..=REG_TAC => Ok(self.timer.read(addr)),
             REG_IF => Ok(self.iflag | 0xE0),
             REG_IE => Ok(self.ie),
-            REG_KEY1 => todo!(),
+            REG_KEY1 => Ok(self.read_key1()),
+            REG_SVBK => Ok(self.wram_bank as u8),
             HRAM_START..=HRAM_END => Ok(self.hram[(addr - 0xFF80) as usize]),
             IO_START..=IO_END => Ok(self.io[(addr - 0xFF00) as usize]),
             _ => Ok(0xFF),
@@ -151,10 +211,18 @@ impl Bus {
             REG_SERIAL_CTRL => {}
             REG_OAM_DMA => self.oam_dma_start((value as u16) << 8),
             REG_DIV..=REG_TAC => self.timer.write(addr, value),
-            0xFF40..=0xFF4B => return self.ppu.write8(addr, value),
+            APU_START..=APU_END => self.apu.write(addr, value),
+            PPU_START..=PPU_END => return self.ppu.write8(addr, value),
             REG_JOYPAD => return self.joypad.write(value),
             REG_IF => self.iflag = value & 0x1F,
-            REG_KEY1 => todo!(),
+            REG_KEY1 => self.write_key1(value),
+            REG_SVBK => {
+                if value == 0x00 {
+                    self.wram_bank = 1
+                } else {
+                    self.wram_bank = value as usize
+                }
+            }
             REG_IE => self.ie = value,
             HRAM_START..=HRAM_END => self.hram[(addr - 0xFF80) as usize] = value,
             IO_START..=IO_END => self.io[(addr - 0xFF00) as usize] = value,

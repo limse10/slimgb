@@ -962,7 +962,11 @@ impl Cpu {
     fn execute(&mut self, instr: Instr, bus: &mut Bus) -> u8 {
         match instr {
             Instr::Nop { cycles } => cycles,
-            Instr::Stop { cycles } => cycles,
+            Instr::Stop { cycles } => {
+                println!("stop");
+                bus.switch_speed();
+                cycles
+            }
             Instr::Halt { cycles } => {
                 self.state = CpuState::Halted;
                 cycles

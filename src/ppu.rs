@@ -12,6 +12,7 @@ const BGP_REG: u16 = 0xFF47;
 const OBP0_REG: u16 = 0xFF48;
 const OBP1_REG: u16 = 0xFF49;
 pub const REG_OAM_DMA: u16 = 0xFF46;
+pub const REG_VBK: u16 = 0xFF4F;
 
 const LCDC_LCD_ENABLE: u8 = 1 << 7;
 const LCDC_WINDOW_TILEMAP: u8 = 1 << 6;
@@ -52,7 +53,8 @@ fn get_bit(v: u8, bit: u8) -> bool {
 }
 
 pub struct Ppu {
-    pub vram: [u8; 0x2000],
+    pub vram: [[u8; 0x2000]; 2],
+    pub vram_bank: usize,
     pub oam: [u8; 0x100],
     pub lcdc: u8,
     pub stat: u8,
@@ -86,7 +88,8 @@ pub enum PpuMode {
 impl Ppu {
     pub fn new() -> Self {
         Self {
-            vram: [0; 0x2000],
+            vram: [[0; 0x2000]; 2],
+            vram_bank: 0,
             oam: [0; 0x100],
             lcdc: 0,
             stat: 0,
@@ -181,7 +184,7 @@ impl Ppu {
             let tile_x = (px / 8) as u16;
             let line_x = px % 8;
 
-            let tile_index = self.vram[(bg_tile_map + tile_y * 32 + tile_x) as usize];
+            let tile_index = self.vram[self.vram_bank][(bg_tile_map + tile_y * 32 + tile_x) as usize];
 
             let tile_addr = match tile_data_base {
                 0x0000 => tile_data_base + tile_index as u16 * 16 + line_y * 2,
@@ -192,8 +195,8 @@ impl Ppu {
                 _ => unreachable!(),
             };
 
-            let low = self.vram[tile_addr as usize];
-            let high = self.vram[tile_addr as usize + 1];
+            let low = self.vram[self.vram_bank][tile_addr as usize];
+            let high = self.vram[self.vram_bank][tile_addr as usize + 1];
 
             let bit = 7 - line_x;
             let color = ((high >> bit) & 1) << 1 | ((low >> bit) & 1);
@@ -237,7 +240,7 @@ impl Ppu {
             };
             let line_x = window_x % 8;
 
-            let tile_index = self.vram[(window_tile_map + tile_y * 32 + tile_x) as usize];
+            let tile_index = self.vram[self.vram_bank][(window_tile_map + tile_y * 32 + tile_x) as usize];
 
             let tile_addr = match tile_data_base {
                 0x0000 => tile_data_base + tile_index as u16 * 16 + line_y * 2,
@@ -248,8 +251,8 @@ impl Ppu {
                 _ => unreachable!(),
             };
 
-            let low = self.vram[tile_addr as usize];
-            let high = self.vram[tile_addr as usize + 1];
+            let low = self.vram[self.vram_bank][tile_addr as usize];
+            let high = self.vram[self.vram_bank][tile_addr as usize + 1];
 
             let bit = 7 - line_x;
             let color = ((high >> bit) & 1) << 1 | ((low >> bit) & 1);
@@ -455,8 +458,8 @@ impl Ppu {
             }
 
             let tile_addr = tile as u16 * 16 + line as u16 * 2;
-            let low = self.vram[tile_addr as usize];
-            let high = self.vram[tile_addr as usize + 1];
+            let low = self.vram[self.vram_bank][tile_addr as usize];
+            let high = self.vram[self.vram_bank][tile_addr as usize + 1];
 
             for px in 0..8 {
                 let bit = if sprite.attr & 0x20 != 0 { px } else { 7 - px };
@@ -500,7 +503,7 @@ impl Ppu {
         };
 
         match addr {
-            0x8000..=0x9FFF if vram_accessible => Ok(self.vram[(addr - 0x8000) as usize]),
+            0x8000..=0x9FFF if vram_accessible => Ok(self.vram[self.vram_bank][(addr - 0x8000) as usize]),
             0xFE00..=0xFE9F if oam_accessible => Ok(self.oam[(addr - 0xFE00) as usize]),
             LCDC_REG => Ok(self.lcdc),
             STAT_REG => Ok(self.stat),
@@ -513,6 +516,7 @@ impl Ppu {
             BGP_REG => Ok(self.bgp),
             OBP0_REG => Ok(self.obp0),
             OBP1_REG => Ok(self.obp1),
+            REG_VBK => Ok(self.vram_bank as u8),
             _ => Ok(0xFF),
         }
     }
@@ -535,7 +539,7 @@ impl Ppu {
             };
 
         match addr {
-            0x8000..=0x9FFF if vram_accessible => self.vram[(addr - 0x8000) as usize] = value,
+            0x8000..=0x9FFF if vram_accessible => self.vram[self.vram_bank][(addr - 0x8000) as usize] = value,
             0xFE00..=0xFE9F if oam_accessible => self.oam[(addr - 0xFE00) as usize] = value,
             LCDC_REG => self.write_lcdc(value),
             STAT_REG => self.write_stat(value),
@@ -551,6 +555,7 @@ impl Ppu {
             BGP_REG => self.bgp = value,
             OBP0_REG => self.obp0 = value,
             OBP1_REG => self.obp1 = value,
+            REG_VBK => self.vram_bank = (value & 0x01) as usize,
             _ => {}
         };
         Ok(())

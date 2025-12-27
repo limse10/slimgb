@@ -1,3 +1,4 @@
+mod apu;
 mod bus;
 mod cartridge;
 mod cpu;
@@ -105,14 +106,16 @@ fn main() -> Result<(), String> {
 
         cycle_accum += (dt.as_secs_f64() * 4_194_304.0 * speed_multiplier) as u32;
 
-        let max_cycles = CYCLES_PER_FRAME * MAX_FRAMESKIP;
+        let cycles_per_frame = if bus.is_double_speed() { CYCLES_PER_FRAME * 2 } else { CYCLES_PER_FRAME };
+
+        let max_cycles = cycles_per_frame * MAX_FRAMESKIP;
         if cycle_accum > max_cycles {
             cycle_accum = max_cycles;
         }
 
-        while cycle_accum >= CYCLES_PER_FRAME {
+        while cycle_accum >= cycles_per_frame {
             let mut ran = 0;
-            while ran < CYCLES_PER_FRAME {
+            while ran < cycles_per_frame {
                 if args.debug {
                     if debugger.is_run_mode() {
                         let cycles = cpu.step(&mut bus);
@@ -131,7 +134,7 @@ fn main() -> Result<(), String> {
                     ran += cycles as u32;
                 }
             }
-            cycle_accum -= CYCLES_PER_FRAME;
+            cycle_accum -= cycles_per_frame;
         }
 
         if args.debug {
