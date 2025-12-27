@@ -152,7 +152,7 @@ pub enum Instr {
 
 impl Cpu {
     pub fn new() -> Self {
-        let mut cpu = Self {
+        Self {
             a: 0,
             f: 0,
             b: 0,
@@ -166,12 +166,26 @@ impl Cpu {
             ime: false,
             state: CpuState::Running,
             cycles: 0,
-        };
-        cpu.reset();
-        cpu
+        }
     }
 
-    pub fn reset(&mut self) {
+    pub fn init_dmg(&mut self, _bus: &mut Bus) {
+        self.a = 0x01;
+        self.f = 0xB0;
+        self.b = 0x00;
+        self.c = 0x13;
+        self.d = 0x00;
+        self.e = 0xD8;
+        self.h = 0x01;
+        self.l = 0x4D;
+        self.sp = 0xFFFE;
+        self.pc = 0x0100;
+        self.ime = false;
+        self.state = CpuState::Running;
+        self.cycles = 0;
+    }
+
+    pub fn init_cgb(&mut self, _bus: &mut Bus) {
         self.a = 0x01;
         self.f = 0xB0;
         self.b = 0x00;

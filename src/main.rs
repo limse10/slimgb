@@ -39,15 +39,19 @@ fn main() -> Result<(), String> {
     let rom_path = match args.file {
         Some(path) => path,
         None => {
-            let output = Command::new("fzf")
+            let find = Command::new("find")
                 .current_dir("roms")
-                .stdin(Stdio::inherit())
+                .args([".", "-type", "f", "(", "-name", "*.gb", "-o", "-name", "*.gbc", ")"])
+                .stdout(Stdio::piped())
+                .spawn()
+                .expect("failed to run find");
+            let output = Command::new("fzf")
+                .stdin(find.stdout.unwrap())
                 .stdout(Stdio::piped())
                 .spawn()
                 .expect("failed to launch fzf")
                 .wait_with_output()
                 .expect("failed to wait for fzf");
-
             if !output.status.success() {
                 eprintln!("fzf cancelled or failed");
                 std::process::exit(1);
@@ -72,8 +76,12 @@ fn main() -> Result<(), String> {
     };
     println!("Successfully loaded cartridge: {}", cart.title);
 
-    let mut bus = Bus::new(cart);
     let mut cpu = Cpu::new();
+    let mut bus = Bus::new(cart);
+    match bus.cart.mode {
+        cartridge::GBMode::DMG => cpu.init_dmg(&mut bus),
+        cartridge::GBMode::CGB => cpu.init_cgb(&mut bus),
+    }
 
     let sdl_context = sdl2::init()?;
     let ttf_context = sdl2::ttf::init().map_err(|e| e.to_string())?;

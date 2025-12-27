@@ -13,7 +13,7 @@ pub enum InterruptType {
     VBlank,
     Stat,
     Timer,
-    Serial,
+    // Serial,
     Joypad,
 }
 
@@ -22,7 +22,7 @@ pub fn request_interrupt(iflag: &mut u8, interrupt_type: InterruptType) {
         InterruptType::VBlank => *iflag |= VBLANK_INTERRUPT_BIT,
         InterruptType::Stat => *iflag |= STAT_INTERRUPT_BIT,
         InterruptType::Timer => *iflag |= TIMER_INTERRUPT_BIT,
-        InterruptType::Serial => *iflag |= SERIAL_INTERRUPT_BIT,
+        // InterruptType::Serial => *iflag |= SERIAL_INTERRUPT_BIT,
         InterruptType::Joypad => *iflag |= JOYPAD_INTERRUPT_BIT,
     };
 }

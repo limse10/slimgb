@@ -231,7 +231,7 @@ impl Rtc {
         self.add_seconds(elapsed);
     }
 
-    fn add_seconds(&mut self, mut secs: u64) {
+    fn add_seconds(&mut self, secs: u64) {
         if secs == 0 {
             return;
         }

@@ -3,9 +3,16 @@ use std::io::Read;
 
 use crate::mbc::{Mbc, Mbc1, Mbc2, Mbc3, NoMbc};
 
+#[derive(Clone)]
+pub enum GBMode {
+    DMG,
+    CGB,
+}
+
 pub struct Cartridge {
     pub mbc: Box<dyn Mbc>,
     pub title: String,
+    pub mode: GBMode,
 }
 
 impl Cartridge {
@@ -15,7 +22,16 @@ impl Cartridge {
         file.read_to_end(&mut rom).map_err(|e| format!("Failed to read ROM {}: {}", path, e))?;
 
         let _nintendo_logo = &rom[0x104..=0x133];
-        let _cgb_flag = rom[0x143];
+        let cgb_flag = rom[0x143];
+        let mode = match cgb_flag {
+            0x00 => GBMode::DMG,
+            0x80 => GBMode::CGB,
+            0xC0 => GBMode::CGB,
+            _ => {
+                unreachable!()
+            }
+        };
+
         let _sgb_flag = rom[0x146];
 
         let mbc_type = rom[0x147];
@@ -66,7 +82,7 @@ impl Cartridge {
             _ => unimplemented!(),
         };
 
-        Ok(Cartridge { mbc, title })
+        Ok(Cartridge { mbc, title, mode })
     }
 
     pub fn read8(&mut self, addr: u16) -> Result<u8, String> {
