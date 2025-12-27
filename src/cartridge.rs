@@ -3,7 +3,7 @@ use std::io::Read;
 
 use crate::mbc::{Mbc, Mbc1, Mbc2, Mbc3, Mbc5, NoMbc};
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub enum GBMode {
     DMG,
     CGB,

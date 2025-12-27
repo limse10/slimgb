@@ -2,7 +2,7 @@ use crate::{
     apu::Apu,
     cartridge::{Cartridge, GBMode},
     joypad::Joypad,
-    ppu::{Ppu, REG_OAM_DMA},
+    ppu::{Ppu, REG_OAM_DMA, REG_VBK},
     timer::{REG_DIV, REG_TAC, Timer},
 };
 
@@ -24,6 +24,8 @@ pub const APU_START: u16 = 0xFF10;
 pub const APU_END: u16 = 0xFF3F;
 pub const PPU_START: u16 = 0xFF40;
 pub const PPU_END: u16 = 0xFF4B;
+pub const CGB_PPU_START: u16 = 0xFF68;
+pub const CGB_PPU_END: u16 = 0xFF6B;
 pub const HRAM_START: u16 = 0xFF80;
 pub const HRAM_END: u16 = 0xFFFE;
 pub const IO_START: u16 = 0xFF00;
@@ -36,6 +38,11 @@ pub const REG_IF: u16 = 0xFF0F;
 pub const REG_JOYPAD: u16 = 0xFF00;
 pub const REG_KEY1: u16 = 0xFF4D;
 pub const REG_SVBK: u16 = 0xFF70;
+pub const REG_HDMA1: u16 = 0xFF51;
+pub const REG_HDMA2: u16 = 0xFF52;
+pub const REG_HDMA3: u16 = 0xFF53;
+pub const REG_HDMA4: u16 = 0xFF54;
+pub const REG_HDMA5: u16 = 0xFF55;
 
 pub struct Bus {
     pub cart: Cartridge, // 0x0000 to 0x7FFF ROM, 0xA000 - 0xBFFF External RAM
@@ -64,10 +71,11 @@ pub enum Speed {
 
 impl Bus {
     pub fn new(cart: Cartridge) -> Self {
+        let is_cgb = matches!(cart.mode, GBMode::CGB);
         Self {
             cart,
             joypad: Joypad::new(),
-            ppu: Ppu::new(),
+            ppu: Ppu::new(is_cgb),
             timer: Timer::new(),
             apu: Apu::new(),
             wram: [[0; 0x2000]; 8],
@@ -110,6 +118,7 @@ impl Bus {
     }
 
     pub fn switch_speed(&mut self) {
+        println!("switch?");
         if self.prepare_speed_switch {
             self.current_speed = self.pending_speed;
             println!("switch to {:?}", self.current_speed);
@@ -134,7 +143,7 @@ impl Bus {
 
     #[inline]
     fn read_key1(&self) -> u8 {
-        if self.is_cgb() {
+        if !self.is_cgb() {
             return 0xFF;
         }
 
@@ -150,7 +159,7 @@ impl Bus {
 
     #[inline]
     fn write_key1(&mut self, value: u8) {
-        if self.is_cgb() {
+        if !self.is_cgb() {
             return;
         }
 
@@ -168,7 +177,8 @@ impl Bus {
             ECHO_START..=ECHO_END => self.read8(addr - 0x2000),
             OAM_START..=OAM_END => self.ppu.read8(addr),
             APU_START..=APU_END => Ok(self.apu.read(addr)),
-            PPU_START..=PPU_END => self.ppu.read8(addr),
+            PPU_START..=PPU_END | REG_VBK => self.ppu.read8(addr),
+            CGB_PPU_START..=CGB_PPU_END => self.ppu.read8(addr),
             REG_JOYPAD => Ok(self.joypad.read(&mut self.iflag)),
             REG_SERIAL_DATA => Ok(0xFF),
             REG_SERIAL_CTRL => Ok(0xFF),
@@ -212,7 +222,11 @@ impl Bus {
             REG_OAM_DMA => self.oam_dma_start((value as u16) << 8),
             REG_DIV..=REG_TAC => self.timer.write(addr, value),
             APU_START..=APU_END => self.apu.write(addr, value),
-            PPU_START..=PPU_END => return self.ppu.write8(addr, value),
+            PPU_START..=PPU_END | REG_VBK => return self.ppu.write8(addr, value),
+            REG_HDMA1 | REG_HDMA2 | REG_HDMA3 | REG_HDMA4 | REG_HDMA5 => {
+                println!("hdma");
+            }
+            CGB_PPU_START..=CGB_PPU_END => return self.ppu.write8(addr, value),
             REG_JOYPAD => return self.joypad.write(value),
             REG_IF => self.iflag = value & 0x1F,
             REG_KEY1 => self.write_key1(value),

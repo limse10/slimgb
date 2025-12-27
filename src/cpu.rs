@@ -186,7 +186,7 @@ impl Cpu {
     }
 
     pub fn init_cgb(&mut self, _bus: &mut Bus) {
-        self.a = 0x01;
+        self.a = 0x11;
         self.f = 0xB0;
         self.b = 0x00;
         self.c = 0x13;

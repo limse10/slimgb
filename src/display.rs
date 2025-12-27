@@ -3,7 +3,7 @@ use sdl2::render::Canvas;
 use sdl2::render::Texture;
 use sdl2::video::Window;
 
-const DMG_COLORS: [[u8; 3]; 4] = [
+pub const DMG_COLORS: [[u8; 3]; 4] = [
     [224, 248, 208], // white
     [136, 192, 112], // light gray
     [52, 104, 86],   // dark gray
@@ -34,12 +34,11 @@ impl Display {
         })
     }
 
-    pub fn draw(&mut self, frame_buf: &[[u8; 160]; 144]) {
+    pub fn draw(&mut self, frame_buf: &[[[u8; 3]; 160]; 144]) {
         for (y, row) in frame_buf.iter().enumerate() {
             let base = y * 160 * 3;
-            for (x, &color_idx) in row.iter().enumerate() {
+            for (x, &color) in row.iter().enumerate() {
                 let offset = base + x * 3;
-                let color = DMG_COLORS[color_idx as usize];
                 self.pixels[offset] = color[0];
                 self.pixels[offset + 1] = color[1];
                 self.pixels[offset + 2] = color[2];
