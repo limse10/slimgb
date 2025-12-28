@@ -148,9 +148,8 @@ fn main() -> Result<(), String> {
 
                         let (l, r) = bus.apu.mix();
 
-                        let lf = l as f32 / 16384.0;
-                        let rf = r as f32 / 16384.0;
-
+                        let lf = (l as f32 - 128.0) / 128.0;
+                        let rf = (r as f32 - 128.0) / 128.0;
                         audio.push(lf, rf);
                     }
                 }

@@ -28,6 +28,7 @@ impl AudioCallback for AudioOut {
 
 pub struct AudioDevice {
     pub buffer: Arc<Mutex<VecDeque<Sample>>>,
+    _device: sdl2::audio::AudioDevice<AudioOut>,
 }
 
 impl AudioDevice {
@@ -42,11 +43,11 @@ impl AudioDevice {
             samples: Some(512),
         };
 
-        let device = audio.open_playback(None, &desired, |spec| AudioOut { buffer: buffer.clone() }).unwrap();
+        let device = audio.open_playback(None, &desired, |_spec| AudioOut { buffer: buffer.clone() }).unwrap();
 
         device.resume();
 
-        Self { buffer }
+        Self { buffer, _device: device }
     }
 
     #[inline]
