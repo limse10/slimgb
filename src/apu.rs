@@ -10,4 +10,8 @@ impl Apu {
         0xFF
     }
     pub fn write(&mut self, _addr: u16, _value: u8) {}
+
+    pub fn mix(&mut self) -> (i16, i16) {
+        (0, 0)
+    }
 }

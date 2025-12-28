@@ -1,4 +1,5 @@
 mod apu;
+mod audio;
 mod bus;
 mod cartridge;
 mod cpu;
@@ -13,15 +14,16 @@ mod timer;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
+use clap::Parser;
+use sdl2::keyboard::Keycode;
+
+use audio::AudioDevice;
 use bus::Bus;
 use cartridge::Cartridge;
-use clap::Parser;
 use cpu::Cpu;
 use debugger::{Debugger, DebuggerMode};
 use display::Display;
-use sdl2::keyboard::Keycode;
-
-use crate::joypad::Button;
+use joypad::Button;
 
 #[derive(Parser, Debug)]
 #[command(author, version, about)]
@@ -33,7 +35,11 @@ struct Args {
 }
 
 const CYCLES_PER_FRAME: u32 = 70224;
-const MAX_FRAMESKIP: u32 = 2;
+const MAX_FRAMESKIP: u32 = 16;
+
+const CPU_HZ: u32 = 4_194_304;
+const SAMPLE_RATE: u32 = 44_100;
+const CYCLES_PER_SAMPLE: u32 = CPU_HZ / SAMPLE_RATE;
 
 fn main() -> Result<(), String> {
     let args = Args::parse();
@@ -93,7 +99,10 @@ fn main() -> Result<(), String> {
 
     let mut debugger = Debugger::new(&sdl_context, &ttf_context)?;
     let mut display = Display::new(&sdl_context)?;
+    let audio = AudioDevice::new(&sdl_context);
     let mut speed_multiplier = 1.0;
+
+    let mut sample_timer = 0u32;
 
     loop {
         if handle_events(&mut event_pump, &mut bus, &mut debugger, &mut cpu, &mut speed_multiplier) {
@@ -132,6 +141,18 @@ fn main() -> Result<(), String> {
                 } else {
                     let cycles = cpu.step(&mut bus);
                     ran += cycles as u32;
+
+                    sample_timer += cycles as u32;
+                    while sample_timer >= CYCLES_PER_SAMPLE {
+                        sample_timer -= CYCLES_PER_SAMPLE;
+
+                        let (l, r) = bus.apu.mix();
+
+                        let lf = l as f32 / 16384.0;
+                        let rf = r as f32 / 16384.0;
+
+                        audio.push(lf, rf);
+                    }
                 }
             }
             cycle_accum -= cycles_per_frame;
@@ -174,7 +195,7 @@ pub fn handle_events(event_pump: &mut sdl2::EventPump, bus: &mut Bus, debugger: 
                         Keycode::Escape => return true,
                         Keycode::Space => {
                             debugger.mode = DebuggerMode::Step;
-                            debugger.step_requested = true; // request a single step
+                            debugger.step_requested = true;
                         }
                         Keycode::C => {
                             for _ in 0..32 {
@@ -185,12 +206,17 @@ pub fn handle_events(event_pump: &mut sdl2::EventPump, bus: &mut Bus, debugger: 
                             debugger.mode = DebuggerMode::Run;
                         }
                         Keycode::P => {}
-                        Keycode::F => {
-                            if *speed_multiplier == 1.0 {
-                                *speed_multiplier = 16.0;
-                            } else if *speed_multiplier == 16.0 {
-                                *speed_multiplier = 1.0;
-                            }
+                        Keycode::NUM_1 => {
+                            *speed_multiplier = 1.0;
+                        }
+                        Keycode::NUM_2 => {
+                            *speed_multiplier = 2.0;
+                        }
+                        Keycode::NUM_3 => {
+                            *speed_multiplier = 4.0;
+                        }
+                        Keycode::NUM_4 => {
+                            *speed_multiplier = 8.0;
                         }
                         _ => {}
                     };
@@ -200,7 +226,7 @@ pub fn handle_events(event_pump: &mut sdl2::EventPump, bus: &mut Bus, debugger: 
                 match k {
                     Keycode::Space => {
                         debugger.mode = DebuggerMode::Step;
-                        debugger.step_requested = true; // request a single step
+                        debugger.step_requested = true;
                     }
                     _ => {}
                 };
